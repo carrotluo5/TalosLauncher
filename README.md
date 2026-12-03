@@ -1,159 +1,26 @@
 # TalosLauncher
 
-TalosLauncher is a Windows launcher for Arknights and Arknights: Endfield. Download the Windows x64 installer from [GitHub Releases](https://github.com/carrotluo5/TalosLauncher/releases). The app requires Windows 10 22H2 or later and Microsoft Edge WebView2 Runtime.
+TalosLauncher 是面向《明日方舟》和《明日方舟：终末地》的 Windows 启动器。它把多区服、多账号、游戏维护和签到集中到一个界面。
 
-TalosLauncher is a clean-architecture desktop launcher built on **.NET 10 (`x64`) + WPF + `WebView2CompositionControl` + React 19 / TypeScript / Tailwind CSS v4 / Zustand / Framer Motion**, reusing multi-server switching, Hypergryph updates, Skland/SKPORT sign-in, and game data logic adapted from [Xel-Launcher](https://github.com/lTinchl/Xel-Launcher) (Apache-2.0) and [Hi3Helper.Plugin.Hypergryph](https://github.com/misaka10843/Hi3Helper.Plugin.Hypergryph) (MIT).
+## 下载与安装
 
----
+在 [GitHub Releases](https://github.com/carrotluo5/TalosLauncher/releases/latest) 下载最新的 `-win-x64-setup.exe` 安装包。需要 Windows 10 22H2 或更高版本，并安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)。
 
-## 1. Critical Invariants & Pitfalls (Read Before Editing)
+首次安装使用 `setup.exe`。已安装的用户可打开 **设置 → 关于项目 → 检查更新**。发现新版本后，选择 **下载、安装并重启**，启动器会从 GitHub 下载更新 ZIP，校验 SHA-256，再替换程序文件。更新会保留用户配置、日志和切服资源。
 
-### 1.1 Window Geometry & WPF Clip Coupling (`MainWindow` <-> React)
-Do **not** change window dimensions, sidebar width, shell padding, or gap in React without updating `MainWindow.xaml.cs` in lockstep:
+## 主要功能
 
-| Layer | File | Exact Geometry |
-| --- | --- | --- |
-| WPF `Window` | `src/TalosLauncher.Host/MainWindow.xaml` | `Width="1304"`, `Height="764"`, `AllowsTransparency="True"`, `WindowStyle="None"`, `ResizeMode="CanMinimize"`, `Background="Transparent"` |
-| Outer Drop Shadow Border | `src/TalosLauncher.Host/MainWindow.xaml` | `Margin="12"`, `CornerRadius="28"`, `BorderBrush="#66FFFFFF"`, `DropShadowEffect(BlurRadius=18, ShadowDepth=4, Opacity=0.24)` |
-| Frosted Gray Glass Bezel (`OuterGlassShell`) | `src/TalosLauncher.Host/MainWindow.xaml` | `Margin="12"`, `CornerRadius="28"`, `Background="#5CD2D6DC"`, `BorderBrush="#88E6EAF0"`, `MouseLeftButtonDown="OuterGlassShell_MouseLeftButtonDown"` (`DragMove()`) |
-| Native Modal Dimmer (`OuterGlassDimmer`) | `src/TalosLauncher.Host/MainWindow.xaml` | `Margin="12"`, `CornerRadius="28"`, `Background="#73000000"`, `Opacity="0"`, `IsHitTestVisible="False"` (animated via `SetOverlayMode`) |
-| `WebView2CompositionControl` | `src/TalosLauncher.Host/MainWindow.xaml` | `Margin="12"`, `Width="1280"`, `Height="740"`, `DefaultBackgroundColor="#00000000"` |
-| Permanent Island Clip (`ApplyIslandClip()`) | `src/TalosLauncher.Host/MainWindow.xaml.cs` | Left Island `Rect(12, 12, 94, 716, r=16)` + Stage Island `Rect(116, 12, 1152, 716, r=16)` |
-| React Root (`nativeHost`) | `frontend/src/App.tsx` | `h-screen w-screen gap-[10px] p-[12px]` (no `p-3` shadow margin when hosted inside WPF) |
-| Left Island (`<aside>`) | `frontend/src/components/GameSidebar.tsx` | `w-[94px] rounded-[16px]`; inner gap `10px` -> Stage `<main>` starts at `x=116`, width `1152px` (`12 + 94 + 10 + 1152 + 12 = 1280`) |
+- **区服与账号管理**。添加并拖拽排列多个区服，为支持的区服备份账号并选择启动账号。
+- **游戏维护**。为支持的渠道安装、更新、预下载及修复游戏，支持暂停和继续下载。共用安装目录的区服会同步下载状态。
+- **签到与游戏数据**。支持森空岛和 SKPORT 签到，可查看支持区服的角色数据及本地游戏时长。
+- **配置迁移**。可从 Xel Launcher 导入游戏配置、账号备份、游戏时长和切服资源。
+- **桌面交互**。双岛窗口提供区服侧栏和主界面。可点击的控件悬停时显示手形光标，关闭窗口时可按设置最小化到托盘。
 
-**Concentric radius rule**: `R_outer (28px) - padding (12px) = R_inner (16px)`. If you change `w-[94px]`, `p-[12px]`, or `gap-[10px]`, you **must** update the `Media.RectangleGeometry` rects in `MainWindow.xaml.cs` `ApplyIslandClip()`.
+## 本地开发
 
-### 1.2 Eliminating the WebView2 Black Outer Frame
-WebView2 Runtime `158.x` `WebView2CompositionControl` falls back to opaque/black backing pixels in empty DOM transparent padding areas. Both protections must stay intact:
-1. `MainWindow.xaml.cs` sets `Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "00FFFFFF")` **before** `CoreWebView2Environment.CreateAsync`, and sets `WebView.DefaultBackgroundColor = Color.Transparent` both in the constructor and after `EnsureCoreWebView2Async`.
-2. `ApplyIslandClip()` **permanently** clips WebView2 to the two `16px` rounded islands (`Rect(12, 12, 94, 716)` and `Rect(116, 12, 1152, 716)`). **Never** expand `WebView.Clip` over the `12px` glass bezel or `10px` divider — doing so causes Runtime 158 to render the bezel black during modal fade transitions. Because `WebView.Clip` never changes, all `ModalShell` dialogs (`widthClass <= 860px`) and right-click context menus (`left: 122px` in host) must fit cleanly inside the clipped islands.
+技术栈为 .NET 10、WPF、WebView2、React 19、TypeScript 和 Tailwind CSS 4。开发环境需要 .NET 10 SDK、Node.js 22、Git 和 WebView2 Runtime。
 
-### 1.3 Smooth Modal Close Transition (`ModalShell` + Native `OuterGlassDimmer`)
-To prevent a two-stage close flash between the outer glass bezel and inner islands:
-- `ModalShell.tsx` wraps `<motion.div data-testid="modal-backdrop">` (`bg-black/45`, `opacity: 0 <-> 1`, `0.2s` `cubic-bezier(0.22, 1, 0.36, 1)`) around the modal card.
-- `App.tsx` triggers `rpc('window.setOverlayMode', { active: Boolean(modal) })` immediately inside `useLayoutEffect([modal])`.
-- `MainWindow.xaml.cs` `SetOverlayMode(bool active)` runs a `200ms` `CubicEase` (`EaseOut`) `DoubleAnimation` (`HandoffBehavior.SnapshotAndReplace`) on `OuterGlassDimmer.Opacity` (`#73000000`, matching `bg-black/45`), fading the outer `12px` bezel & `10px` gap in exact temporal lockstep with `ModalShell` without ever modifying `WebView.Clip`.
-
-### 1.4 Chromium `256px` GPU Tile `backdrop-filter` Seam Pitfall
-Do **not** apply CSS `backdrop-filter: blur(...)` to `.hg-glass` or `.hg-glass-btn` in `frontend/src/index.css`. In Chromium/WebView2 Runtime 158, hardware Skia splits `backdrop-filter` sampling across `256px` GPU tile boundaries (notably at `x=768px` under the top-right playtime pill), producing a visible vertical brightness seam on the left edge of the pill. `.hg-glass` and `.hg-glass-btn` must use uniform translucent charcoal fills (`rgba(24, 24, 28, 0.76/0.78)`) with `overflow: hidden; isolation: isolate; transform: translateZ(0);`. (`QuickToolRail` uses `[data-testid="quick-tool-rail"]` standalone `backdrop-blur` with `rgba(68, 70, 76, 0.22)` and `grayscale(52%)`.)
-
-### 1.5 Drag-and-Drop, Clamping & `createPortal` Containment Rules
-- **Never use HTML5 `draggable` / `onDragStart` / `onDrop`** for launcher reordering or channel management. `WebView2CompositionControl` OS graphics capture routes synthetic pointer events where HTML5 `drop` fails reliably.
-- Use **Pointer Events** (`onPointerDown` + `window` `pointermove` / `pointerup` / `pointercancel`, `5px` activation threshold, `draggable={false}`, `select-none touch-none`) as implemented in `AddGameModal.tsx` and `GameSidebar.tsx`.
-- **Every `position: fixed` drag ghost or context menu inside a modal or blurred/transformed ancestor MUST use `createPortal(..., document.body)`** (`react-dom`). CSS `transform` or `backdrop-filter` creates a new containing block that shifts non-portaled `fixed` children down-right by the ancestor's viewport offset.
-- **Drag preview and drop coordinates**. The sidebar and add-channel dialog clamp the drag preview inside their island and use the raw pointer position for drop decisions. Both track the active pointer and cancel the drag on window blur, pointer cancellation, or lost pointer capture.
-
-### 1.6 Data Isolation, Reproducible Third-Party Patching & Lifecycle Guards
-- **Config isolation**: `src/TalosLauncher.Core/Services/LauncherPaths.cs` uses `[ModuleInitializer]` (`EnsureIsolatedConfigDir`) and `Program.Main` explicitly sets `XELLAUNCHER_CONFIG_DIR` to `%LocalAppData%\TalosLauncher` before calling any upstream helper. **Never** write to or mutate `%LocalAppData%\XelLauncher`.
-- **Pinned third-party dependency & tracked CoreCLR GC patch**. `third_party/` is gitignored. The bootstrap script prepares `Hi3Helper.Plugin.Hypergryph` at `7ac7fdb52218a748628c17d986942f0ad09e57c1` with `Hi3Helper.Plugin.Core` at `46ce6102d4bae1daab56748ddb8d1b210e18a970` and `SevenZipExtractor` at `6ab4ad60b069a29c1fe0556ba6c81b983034363b`. It applies the [GC delegate-rooting patch](patches/Hi3Helper.Plugin.Core-root-export-delegates.patch) to `SharedStatic.cs` so delegates registered by `TryRegisterApiExport<T>` remain alive while their unmanaged function pointers are registered. The build script checks those revisions and the full patch before proceeding. `CoreBootstrap.Initialize()` also calls `PluginDiagnostics.Initialize()` at startup.
-- **Cache clearing and download pause**. Cache clearing acquires the same installation lease as maintenance, validates the paths, and clears the saved preload completion state of channels sharing that installation. Channels sharing a directory receive the same pause state and can resume once cancellation finishes.
-- **Per-channel account selection**. The store records explicit account choices by channel. The launch button and request resolve the same enabled account with a backup. Applying an account or setting a new default clears the previous choice for that channel. With no eligible backup, the game starts using its current session.
-- **Build output & process safety**: `src/TalosLauncher.Host/TalosLauncher.Host.csproj` outputs directly to `D:\Talos\` (`<AssemblyName>TalosLauncher</AssemblyName>`). Do **not** leave `src\TalosLauncher.Host\bin\` behind or terminate user-owned `XelLauncher` / `Hypergryph Launcher` processes.
-
----
-
-## 2. Repository & Architecture Map
-
-```text
-TalosLauncher.sln                      # .NET 10 x64 solution
-AGENTS.md                              # Concise agent guardrails & quick commands
-README.md                              # Full engineering spec (this file)
-scripts/
-  bootstrap-third-party.ps1            # Clones pinned Hi3Helper.Plugin.Hypergryph + applies/verifies patch
-  build-deploy.ps1                     # Verifies patch -> builds UI -> D:\Talos\TalosLauncher.exe -> xUnit
-patches/
-  Hi3Helper.Plugin.Core-root-export-delegates.patch  # Tracked SharedStatic.cs GC-rooting patch
-frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4 + Vite 6
-  vite.config.ts                       # Outputs production bundle to ../src/TalosLauncher.Host/wwwroot
-  src/
-    App.tsx                            # Dual-island layout & immediate setOverlayMode dimmer sync
-    bridge/client.ts & types.ts        # WebView2 RPC client + standalone browser preview fallback
-    store/useLauncherStore.ts          # Zustand state & bridge event wiring
-    theme/gameThemes.ts                # Per-game CSS variable tokens
-    components/
-      GameSidebar.tsx                  # Left 94px Island, 60px icon tiles, pointer drag & Main-Stage context menu
-      TitleBar.tsx                     # 36px top bar pills/buttons (channel, account/data, payloads, settings, min, close)
-      QuickToolRail.tsx                # Translucent blurred right-side quick action island
-      NoticePanel.tsx                  # Split notice carousel (sliding animation) + tab panel (no scrollbar)
-      LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair pill + speed badge
-      GameDataPanel.tsx                # Compact 36px playtime pill + Skland/SKPORT stamina, recruit & weekly metrics
-      HeroBackdrop.tsx                 # Official key art / custom video stage background
-      TalosPlanetIcon.tsx              # Vector Talos-II emblem
-      modals/
-        ModalShell.tsx                 # Synchronized framer-motion backdrop + card shell
-        AddGameModal.tsx               # Compact 92px icon-only left dock + pointer DnD (add/reorder/remove)
-        GameSettingsModal.tsx          # Per-channel root path, account switch, custom args, video bg
-        GlobalSettingsModal.tsx        # General, server payloads (load/), Xel migration, theme, logs, about
-        AccountManagerModal.tsx        # Saved multi-account switching per channel
-        SignHubModal.tsx               # Skland (QR/SMS/Password/Token) & SKPORT sign-in + logs
-        MigrationBannerModal.tsx       # One-time non-destructive import from XelLauncher
-src/
-  TalosLauncher.Host/                  # WPF .NET 10 host (Target: net10.0-windows10.0.17763.0, x64)
-    Program.cs                         # Entry point, config dir isolation, CLI auto-sign & elevation flags
-    MainWindow.xaml(.cs)               # Transparent WPF glass shell + OuterGlassDimmer + ApplyIslandClip + SetOverlayMode
-    AutoSignRunner.cs                  # Headless CLI sign runner
-    Assets/talos.ico                   # App & tray icon
-    Bridge/BridgeDispatcher.cs         # JSON-RPC request router & push event dispatcher
-  TalosLauncher.Core/                  # C# business facade & upstream adapter layer
-    Services/                          # AccountService, CoreBootstrap, DashboardService, GameCatalogService,
-                                       # GameLifecycleService, GameMediaService, GameStatusService,
-                                       # LauncherPaths, ServerPayloadService, SettingsService, SignService,
-                                       # TalosUiPreferences, XelMigrationService
-    Models/CoreDtos.cs                 # Serialized DTO contracts shared over RPC
-    Shims/                             # AntdUiLocalizationShim, HypergryphPluginCompatShim, ImageSharpCompatShim (MIT SkiaSharp)
-    Upstream/                          # Synced Xel-Launcher Helpers, Models, Resources
-  TalosLauncher.Core.Tests/            # CoreTests.cs (xUnit coverage for GC, cache and the image shim)
-third_party/
-  Hi3Helper.Plugin.Hypergryph/         # Arknights/Endfield game management plugins + 7z.dll
-  Xel-Launcher-ref/                    # Read-only upstream source reference
-```
-
----
-
-## 3. IPC / JSON-RPC Bridge Surface (`BridgeDispatcher.cs`)
-
-### Virtual Hosts Mapped by `MainWindow.xaml.cs`
-- `https://app.talos.local` -> `<AppBaseDir>/wwwroot`
-- `https://covers.talos.local` -> `%LocalAppData%\TalosLauncher\GameCovers`
-- `https://icons.talos.local` -> `<AppBaseDir>/Resources/Icon`
-- `https://media.talos.local` -> `%LocalAppData%\TalosLauncher\CustomMedia`
-- Dev override: `TALOS_DEV_URL` (e.g. `http://127.0.0.1:5173`)
-
-### Verified RPC Methods (`frontend -> host`)
-- **App / Window / Dialog**: `app.getBootState`, `app.openExternal`, `window.startDrag`, `window.minimize`, `window.toggleMaximize`, `window.close`, `window.getState`, `window.setOverlayMode`, `window.relaunchAsAdmin`, `dialog.pickFolder`, `dialog.pickVideoFile`
-- **App updates**. `app.checkUpdate` checks GitHub Releases, `app.prepareUpdate` downloads and checks the package, and `app.installUpdate` starts installation of the prepared package.
-- **Games & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
-- **Accounts**: `accounts.getState`, `accounts.add`, `accounts.backup`, `accounts.switch`, `accounts.setDefault`, `accounts.setEnabled`, `accounts.rename`, `accounts.delete`, `accounts.reorder`
-- **Payloads / Migration / Settings / Logs**: `payloads.list`, `payloads.setAutoUpdate`, `payloads.update`, `payloads.cancel`, `payloads.importFromDir`, `migration.detect`, `migration.dismiss`, `migration.import`, `settings.get`, `settings.update`, `settings.openDir`, `logs.get`
-- **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
-
-### Host Push Events (`host -> frontend`)
-`game:statusChanged`, `game:mediaUpdated`, `game:operationProgress`, `payload:progress`, `sign:progress`, `dashboard:updated`, `window:stateChanged`, `app:toast`.
-
----
-
-## 4. Runtime Paths, CLI Flags & Environment Variables
-
-| Identifier | Kind | Behavior |
-| --- | --- | --- |
-| `--skyland-auto-sign` | CLI arg | Runs `AutoSignRunner.RunSkyland()` headless and exits |
-| `--skport-auto-sign` | CLI arg | Runs `AutoSignRunner.RunSkport()` headless and exits |
-| `--elevate` | CLI arg | Prompts UAC elevation on startup |
-| `TALOS_NO_ELEVATE=1` | Env var | Skips automatic UAC elevation check (required for automated smoke tests) |
-| `TALOS_DEV_URL` | Env var | Loads Vite dev server instead of `https://app.talos.local/index.html` |
-| `XELLAUNCHER_CONFIG_DIR` | Env var | Locked to `%LocalAppData%\TalosLauncher` by `LauncherPaths` & `Program.Main` |
-| Runtime logs | Path | `<ExeDir>\logs\app.log` (`D:\Talos\logs\app.log` when deployed) |
-| UI preferences | Path | `%LocalAppData%\TalosLauncher\talos-ui.json` |
-
----
-
-## 5. Standard Build, Test & Verification Workflow (PowerShell)
-
-> Use `npm.cmd` and `npx.cmd` in Windows PowerShell to avoid execution policy blocks on `.ps1` shims.
-
-### Clean-Clone Bootstrap & Full Build / Test (`D:\Talos\TalosLauncher.exe`)
-On a fresh checkout, prepare the pinned plugin and install frontend dependencies from the npm lockfile.
+首次克隆后，在仓库根目录运行以下命令。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-third-party.ps1
@@ -162,56 +29,81 @@ npm.cmd ci
 Pop-Location
 ```
 
-Rerun the bootstrap command to resume a partially prepared plugin checkout. Review any reported local changes before retrying a checkout that the script could not safely update. To check the dependency revisions and patch without building or deploying, run the verifier directly. It reports additional local edits, such as NuGet lockfile changes, as warnings.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-third-party.ps1 -VerifyOnly
-```
-
-Build and deploy locally, then run the Core tests.
+运行以下命令验证插件依赖、构建前端、部署 Release x64 到 `D:\Talos\TalosLauncher.exe` 并运行 Core 测试。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-deploy.ps1
 ```
 
-1. Runs `bootstrap-third-party.ps1 -VerifyOnly` to verify the plugin and submodule commits, the SevenZip library, and the complete `SharedStatic.cs` patch.
-2. Runs `npx.cmd --no-install tsc --noEmit` and `npm.cmd run build` in `frontend`. Vite writes the bundle to `src\TalosLauncher.Host\wwwroot\`.
-3. Removes stale workspace bins (`src\TalosLauncher.Host\bin`, `src\TalosLauncher.Core\bin\x64\Debug`, `src\TalosLauncher.Core.Tests\bin\x64\Debug`).
-4. `dotnet build TalosLauncher.sln -c Release -p:Platform=x64` -> writes deployed binary directly to `D:\Talos\TalosLauncher.exe` and runs `CleanStaleTalosAssets` target.
-5. `dotnet test src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'` must pass all Core tests.
+仅调试前端时，在 `frontend` 目录运行 `npm.cmd run dev -- --host 127.0.0.1 --port 5173`。在 WPF 宿主中加载该开发服务器可设置 `TALOS_DEV_URL=http://127.0.0.1:5173`。
 
-### Host Smoke Launch Check
-```powershell
-$env:TALOS_NO_ELEVATE = '1'
-$p = Start-Process -FilePath 'D:\Talos\TalosLauncher.exe' -WorkingDirectory 'D:\Talos' -PassThru
-Start-Sleep -Seconds 4
-if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-Remove-Item Env:TALOS_NO_ELEVATE -ErrorAction SilentlyContinue
-Get-Content 'D:\Talos\logs\app.log' -Tail 20
-```
+### 仓库目录
 
-### Frontend-Only UI / Pointer DnD Verification
-```powershell
-Set-Location frontend
-npm.cmd run dev -- --host 127.0.0.1 --port 5173
-```
-Key UI test hooks exposed in React (`frontend/src`):
-- `[data-testid="outer-glass-shell"]`: preview bezel container (`28px` radius, colorless transparent glass)
-- `[data-testid="sidebar-planet-icon"]`: `48×48` Talos-II emblem in Left Island
-- `[data-testid="sidebar-manage-games"]`: opens `AddGameModal`
-- `[data-testid="playtime-pill"]`: top-right `36px` uniform playtime pill
-- `[data-testid="addgame-left-dock"]`, `[data-testid="dock-item-<iconName>"]`, `[data-testid="channel-card-<iconName>"]`
-- `[data-testid="addgame-drag-ghost"]`, `[data-testid="sidebar-drag-ghost"]` (portaled to `document.body`, visually clamped to island bounds)
-- `[data-testid="account-switcher-btn"]`, `[data-testid="account-option-<id>"]` (per-channel `selectedAccountIds`)
-- `[data-testid="modal-backdrop"]`, `[data-testid="modal-close-button"]`
+| 路径 | 用途 |
+| --- | --- |
+| [frontend/](frontend/) | React 界面、Zustand 状态和 WebView2 RPC 客户端 |
+| [src/TalosLauncher.Host/](src/TalosLauncher.Host/) | WPF 宿主、窗口、托盘和 RPC 入口 |
+| [src/TalosLauncher.Core/](src/TalosLauncher.Core/) | 游戏、账号、签到、迁移和启动器更新逻辑 |
+| [src/TalosLauncher.Core.Tests/](src/TalosLauncher.Core.Tests/) | xUnit 测试，覆盖配置隔离、游戏维护和更新包校验等 |
+| [scripts/](scripts/) · [installer/](installer/) | 依赖初始化、本地构建、发布打包和安装器 |
 
-## 6. GitHub Releases and app updates
+<details>
+<summary>工程约束与接口索引</summary>
 
-Pushes to `master` or `main` build and test the Windows x64 app on GitHub Actions. The workflow uploads an installer, update ZIP, and SHA-256 checksum on each successful run. To publish a stable release, change `Version` in `Directory.Build.props`, commit the change, and push the matching `vX.Y.Z` tag. The workflow requires the tag and product version to match.
+### WPF 双岛、遮罩与拖拽
 
-```powershell
-git tag v0.1.0
-git push origin v0.1.0
-```
+| 项目 | 约束 |
+| --- | --- |
+| 宿主窗口 | `1304 × 764`，无边框透明窗口，`ResizeMode="CanMinimize"` |
+| 外壳 | `OuterGlassShell` 与 `OuterGlassDimmer` 使用 `12px` 外边距及 `28px` 圆角 |
+| WebView2 | `1280 × 740`，`ApplyIslandClip()` 固定裁剪为侧栏 `Rect(12,12,94,716)` 和主岛 `Rect(116,12,1152,716)`，两岛圆角均为 `16px` |
+| React 布局 | `12px` 内边距、`94px` 侧栏和 `10px` 间隔。调整布局时同步更新 `MainWindow.xaml.cs` 的裁剪坐标 |
+| 弹窗 | 弹窗与右键菜单放在岛内。`ModalShell` 的 `200ms` 渐变与 `OuterGlassDimmer` 配合，`App.tsx` 打开或关闭弹窗时调用 `window.setOverlayMode` |
 
-In the desktop app, open **设置 → 关于项目 → 检查更新**. When a newer stable release is available, **下载、安装并重启** downloads the update ZIP and its checksum from the same GitHub release. The app verifies the checksum before the updater replaces program files and restarts. The update uses the current Windows account and requires write access to the installation directory.
+WebView2 Runtime 158 可能在透明外壳处绘制黑底。创建 WebView2 环境之前设置 `WEBVIEW2_DEFAULT_BACKGROUND_COLOR=00FFFFFF`，保留控件的透明背景和双岛裁剪。`.hg-glass` 和 `.hg-glass-btn` 使用均匀半透明填充，避免 `backdrop-filter` 在顶栏产生 GPU 分块接缝。
+
+区服排序使用 Pointer Events。固定定位的拖影和右键菜单通过 `createPortal(..., document.body)` 渲染。拖影限制在所在岛内，落点以真实指针坐标判定。失焦、指针取消或丢失捕获时结束拖拽。
+
+### 依赖与运行数据
+
+- 执行 `.\scripts\bootstrap-third-party.ps1 -VerifyOnly` 可检查 Hypergryph 及子模块提交、`7z.dll` 和 [GC 委托保活补丁](patches/Hi3Helper.Plugin.Core-root-export-delegates.patch)。如初始化中断，可重跑初始化命令。固定提交由脚本维护。
+- 用户配置和 WebView2 数据位于 `%LocalAppData%\TalosLauncher`。游戏切服资源在程序目录下的 `load\`，日志在 `logs\app.log`。从 Xel Launcher 迁移时保留原目录。
+- 游戏缓存清理沿用安装目录维护锁。启动账号由前端和宿主共同校验。修改相关逻辑前请阅读 [AGENTS.md](AGENTS.md) 中的配置隔离与进程约束。
+
+### WebView2 RPC
+
+[BridgeDispatcher.cs](src/TalosLauncher.Host/Bridge/BridgeDispatcher.cs) 提供完整的 RPC 方法列表。[types.ts](frontend/src/bridge/types.ts) 定义前端使用的请求和返回类型。
+
+| 范围 | 接口示例 |
+| --- | --- |
+| 启动与窗口 | `app.getBootState`、`app.openExternal`、`window.setOverlayMode`、`dialog.pickFolder` |
+| 启动器更新 | `app.checkUpdate`、`app.prepareUpdate`、`app.installUpdate` |
+| 游戏与媒体 | `games.listChannels`、`games.launch`、`games.startUpdate`、`games.pauseUpdate`、`games.startRepair`、`media.refresh` |
+| 账号与切服资源 | `accounts.getState`、`accounts.switch`、`payloads.update` |
+| 设置、签到与游戏数据 | `settings.get`、`migration.import`、`sign.getSkyland`、`sign.getSkport`、`dashboard.refresh` |
+
+宿主通过 `game:statusChanged`、`game:mediaUpdated`、`game:operationProgress`、`payload:progress`、`sign:progress`、`dashboard:updated`、`window:stateChanged` 和 `app:toast` 向前端推送事件。
+
+`app.talos.local` 加载程序目录的 `wwwroot`，`icons.talos.local` 加载 `Resources\Icon`，`covers.talos.local` 和 `media.talos.local` 分别由 TalosLauncher 用户数据目录的 `GameCovers` 和 `CustomMedia` 提供内容。
+
+### 命令行与环境变量
+
+| 参数 | 用途 |
+| --- | --- |
+| `--skyland-auto-sign` | 执行森空岛签到后退出 |
+| `--skport-auto-sign` | 执行 SKPORT 签到后退出 |
+| `--elevate` | 请求以管理员权限运行 |
+| `TALOS_NO_ELEVATE=1` | 跳过自动申请管理员权限 |
+| `TALOS_DEV_URL` | 指定 WebView2 加载的前端开发地址 |
+
+</details>
+
+## 版本发布
+
+推送到 `master` 或 `main` 时，[GitHub Actions](.github/workflows/windows-release.yml) 会构建并测试 Windows x64 版本，上传安装包、更新 ZIP 和 SHA-256 校验文件。
+
+发布正式版本时，在 [Directory.Build.props](Directory.Build.props) 中更新 `Version`，提交后推送对应的 `vX.Y.Z` 标签。工作流会核对标签和版本号，并将构建产物上传到 GitHub Release。
+
+## 许可证与致谢
+
+TalosLauncher 使用 Apache License 2.0。项目复用了 Xel Launcher 和 Hi3Helper.Plugin.Hypergryph 的部分代码和能力，第三方声明见 NOTICE。[LICENSE](LICENSE) · [NOTICE](NOTICE) · [Xel Launcher](https://github.com/lTinchl/Xel-Launcher) · [Hi3Helper.Plugin.Hypergryph](https://github.com/misaka10843/Hi3Helper.Plugin.Hypergryph)
