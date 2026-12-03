@@ -38,5 +38,3 @@ Steam 负责该渠道的下载、更新和文件完整性校验。Steam 切服�
 项目前端的视觉设计与交互参考鹰角官方启动器。
 
 TalosLauncher 使用 Apache License 2.0。项目复用了 Xel Launcher 和 Hi3Helper.Plugin.Hypergryph 的部分代码和能力，第三方声明见 NOTICE。[LICENSE](LICENSE) · [NOTICE](NOTICE) · [Xel Launcher](https://github.com/lTinchl/Xel-Launcher) · [Hi3Helper.Plugin.Hypergryph](https://github.com/misaka10843/Hi3Helper.Plugin.Hypergryph)
-
-感谢 Google Antigravity 和 OpenAI Codex（GPT）在开发、代码审查和验证中的协助。
