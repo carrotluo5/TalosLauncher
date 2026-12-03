@@ -27,6 +27,7 @@ namespace TalosLauncher.Host.Bridge
         private readonly AppUpdateService _appUpdates;
         private string _selectedIconName = "";
         private int _startupAutoSignStarted;
+        private int _startupMaintenanceStarted;
         private int _installingAppUpdate;
         private bool _disposed;
 
@@ -106,6 +107,8 @@ namespace TalosLauncher.Host.Bridge
                 SendResponse(new RpcResponse { Id = req.Id, Ok = true, Data = data });
                 if (req.Method == "app.installUpdate")
                     _ = _window.Dispatcher.BeginInvoke(_window.ForceQuit);
+                else if (req.Method == "app.getBootState" && Interlocked.Exchange(ref _startupMaintenanceStarted, 1) == 0)
+                    _ = Task.Run(_appUpdates.CompleteSuccessfulStartup);
             }
             catch (Exception ex)
             {

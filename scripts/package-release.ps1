@@ -74,24 +74,6 @@ if (!$productVersion -or ($productVersion -split '\+', 2)[0] -cne $version) {
     throw "Published application version '$productVersion' does not match $version."
 }
 
-foreach ($file in @('LICENSE', 'NOTICE')) {
-    Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $PublishDirectory $file)
-}
-
-$notices = Join-Path $PublishDirectory 'Resources\ThirdPartyNotices'
-New-Item -ItemType Directory -Force -Path $notices | Out-Null
-$plugin = Join-Path $root 'third_party\Hi3Helper.Plugin.Hypergryph'
-$pluginLicenses = @{
-    'Hi3Helper.Plugin.Hypergryph.txt' = 'LICENSE'
-    'Hi3Helper.Plugin.Core.txt' = 'Hi3Helper.Plugin.Core\LICENSE'
-    'SevenZipExtractor.txt' = 'SevenZipExtractor\LICENSE'
-}
-foreach ($license in $pluginLicenses.GetEnumerator()) {
-    Copy-Item -LiteralPath (Join-Path $plugin $license.Value) -Destination (Join-Path $notices $license.Key)
-}
-
-$assetsFile = Join-Path $root 'src\TalosLauncher.Host\obj\project.assets.json'
-$assets = Get-Content -LiteralPath $assetsFile -Raw | ConvertFrom-Json
 function Copy-PackageNotices([string]$Name, [string]$PackagePath) {
     $packageDirectory = $assets.packageFolders.PSObject.Properties.Name |
         ForEach-Object { Join-Path $_ $PackagePath } |
@@ -108,19 +90,6 @@ function Copy-PackageNotices([string]$Name, [string]$PackagePath) {
     }
 }
 
-foreach ($name in @('SkiaSharp', 'SkiaSharp.NativeAssets.Win32', 'Microsoft.Web.WebView2')) {
-    $library = $assets.libraries.PSObject.Properties |
-        Where-Object { $_.Name.StartsWith("$name/", [StringComparison]::OrdinalIgnoreCase) } |
-        Select-Object -First 1
-    if (!$library) { throw "Cannot find $name in the restored host dependencies." }
-    Copy-PackageNotices $name $library.Value.path
-}
-$runtimeConfig = Get-Content -LiteralPath (Join-Path $PublishDirectory 'TalosLauncher.runtimeconfig.json') -Raw | ConvertFrom-Json
-foreach ($framework in $runtimeConfig.runtimeOptions.includedFrameworks) {
-    $runtimePackage = "$($framework.name.ToLowerInvariant()).runtime.win-x64/$($framework.version)"
-    Copy-PackageNotices $framework.name $runtimePackage
-}
-
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $stem = "TalosLauncher-$version-win-x64"
 $updateArchive = Join-Path $OutputDirectory "$stem-update.zip"
@@ -132,17 +101,92 @@ foreach ($file in @($updateArchive, $checksumFile, $setupFile)) {
     }
 }
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory(
-    $PublishDirectory, $updateArchive, [IO.Compression.CompressionLevel]::Optimal, $false)
-$checksum = (Get-FileHash -LiteralPath $updateArchive -Algorithm SHA256).Hash
-"$checksum  $([IO.Path]::GetFileName($updateArchive))" | Set-Content -LiteralPath $checksumFile -Encoding ascii
+$outputRoot = (Get-Item -LiteralPath $OutputDirectory).FullName
+$payloadDirectory = Join-Path $outputRoot ('.talos-payload-' + [Guid]::NewGuid().ToString('N'))
+$payloadPrefix = $payloadDirectory + [IO.Path]::DirectorySeparatorChar
+New-Item -ItemType Directory -Path $payloadDirectory | Out-Null
+try {
+    $manifestPath = 'Resources/ReleaseManifest.json'
+    $excludedPaths = @(
+        'Microsoft.Web.WebView2.Core.xml',
+        'Microsoft.Web.WebView2.WinForms.xml',
+        'Microsoft.Web.WebView2.Wpf.xml',
+        $manifestPath
+    )
+    foreach ($file in Get-ChildItem -LiteralPath $PublishDirectory -File -Recurse -Force) {
+        $relativePath = $file.FullName.Substring($publishPrefix.Length).Replace('\', '/')
+        if ($file.Extension -eq '.pdb' -or $relativePath -in $excludedPaths) { continue }
+        $target = Join-Path $payloadDirectory $relativePath
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
 
-$setupScript = Join-Path $root 'installer\TalosLauncher.iss'
-& $InnoCompiler "/DAppVersion=$version" "/DGitHubRepository=$GitHubRepository" "/DPayloadDirectory=$PublishDirectory" "/DOutputDirectory=$OutputDirectory" $setupScript
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if (!(Test-Path -LiteralPath $setupFile -PathType Leaf)) {
-    throw "Inno Setup did not create $setupFile."
+    foreach ($file in @('LICENSE', 'NOTICE')) {
+        Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $payloadDirectory $file)
+    }
+
+    $notices = Join-Path $payloadDirectory 'Resources\ThirdPartyNotices'
+    New-Item -ItemType Directory -Force -Path $notices | Out-Null
+    $plugin = Join-Path $root 'third_party\Hi3Helper.Plugin.Hypergryph'
+    $pluginLicenses = @{
+        'Hi3Helper.Plugin.Hypergryph.txt' = 'LICENSE'
+        'Hi3Helper.Plugin.Core.txt' = 'Hi3Helper.Plugin.Core\LICENSE'
+        'SevenZipExtractor.txt' = 'SevenZipExtractor\LICENSE'
+    }
+    foreach ($license in $pluginLicenses.GetEnumerator()) {
+        Copy-Item -LiteralPath (Join-Path $plugin $license.Value) -Destination (Join-Path $notices $license.Key)
+    }
+
+    $assetsFile = Join-Path $root 'src\TalosLauncher.Host\obj\project.assets.json'
+    $assets = Get-Content -LiteralPath $assetsFile -Raw | ConvertFrom-Json
+    foreach ($name in @('SkiaSharp', 'SkiaSharp.NativeAssets.Win32', 'Microsoft.Web.WebView2')) {
+        $library = $assets.libraries.PSObject.Properties |
+            Where-Object { $_.Name.StartsWith("$name/", [StringComparison]::OrdinalIgnoreCase) } |
+            Select-Object -First 1
+        if (!$library) { throw "Cannot find $name in the restored host dependencies." }
+        Copy-PackageNotices $name $library.Value.path
+    }
+    $runtimeConfig = Get-Content -LiteralPath (Join-Path $payloadDirectory 'TalosLauncher.runtimeconfig.json') -Raw | ConvertFrom-Json
+    foreach ($framework in $runtimeConfig.runtimeOptions.includedFrameworks) {
+        $runtimePackage = "$($framework.name.ToLowerInvariant()).runtime.win-x64/$($framework.version)"
+        Copy-PackageNotices $framework.name $runtimePackage
+    }
+
+    [string[]]$manifestPaths = @(Get-ChildItem -LiteralPath $payloadDirectory -File -Recurse -Force | ForEach-Object {
+        $_.FullName.Substring($payloadPrefix.Length).Replace('\', '/')
+    })
+    [Array]::Sort($manifestPaths, [StringComparer]::OrdinalIgnoreCase)
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        files = @(foreach ($path in $manifestPaths) {
+            [ordered]@{
+                path = $path
+                sha256 = (Get-FileHash -LiteralPath (Join-Path $payloadDirectory $path) -Algorithm SHA256).Hash
+            }
+        })
+    }
+    $manifestJson = $manifest | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText((Join-Path $payloadDirectory $manifestPath), $manifestJson, [Text.UTF8Encoding]::new($false))
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        $payloadDirectory, $updateArchive, [IO.Compression.CompressionLevel]::Optimal, $false)
+    $checksum = (Get-FileHash -LiteralPath $updateArchive -Algorithm SHA256).Hash
+    "$checksum  $([IO.Path]::GetFileName($updateArchive))" | Set-Content -LiteralPath $checksumFile -Encoding ascii
+
+    $setupScript = Join-Path $root 'installer\TalosLauncher.iss'
+    & $InnoCompiler "/DAppVersion=$version" "/DGitHubRepository=$GitHubRepository" "/DPayloadDirectory=$payloadDirectory" "/DOutputDirectory=$OutputDirectory" $setupScript
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if (!(Test-Path -LiteralPath $setupFile -PathType Leaf)) {
+        throw "Inno Setup did not create $setupFile."
+    }
+}
+finally {
+    $payload = Get-Item -LiteralPath $payloadDirectory
+    if ($payload.Parent.FullName -ne $outputRoot -or ($payload.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Invalid release staging directory: $payloadDirectory"
+    }
+    Remove-Item -LiteralPath $payload.FullName -Recurse -Force
 }
 
 Write-Host "Packaged TalosLauncher $version for Windows x64 in $OutputDirectory."

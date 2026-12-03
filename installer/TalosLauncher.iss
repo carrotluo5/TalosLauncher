@@ -21,6 +21,12 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[CustomMessages]
+chinesesimplified.WebView2Required=安装 TalosLauncher 需要 Microsoft Edge WebView2 运行时。要打开微软下载页面吗？安装运行时后，请重新运行此安装程序。
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
@@ -58,7 +64,7 @@ begin
     if WizardSilent() then
       Log('Microsoft Edge WebView2 Runtime is required.')
     else
-      if MsgBox('TalosLauncher requires Microsoft Edge WebView2 Runtime. Open the Microsoft download page and run this installer again after installing the runtime?', mbConfirmation, MB_YESNO) = IDYES then
+      if MsgBox(CustomMessage('WebView2Required'), mbConfirmation, MB_YESNO) = IDYES then
         ShellExec('open', WebView2Download, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
   end;
 end;

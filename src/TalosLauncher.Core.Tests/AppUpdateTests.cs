@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using TalosLauncher.Core.Services;
 using Xunit;
@@ -50,7 +54,35 @@ namespace TalosLauncher.Core.Tests
             if (string.IsNullOrWhiteSpace(path)) return;
 
             using var archive = File.OpenRead(path);
-            AppUpdateService.ValidateArchive(archive);
+            AppUpdateService.ValidateArchive(archive, verifyManifestHashes: true);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void ValidatesManifestCoverageAndContent(bool missingEntry, bool wrongHash)
+        {
+            using var archive = CreateArchiveWith("TalosLauncher.Core.pdb");
+            using (var package = new ZipArchive(archive, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                var entries = package.Entries
+                    .Where(entry => !missingEntry || entry.FullName != "TalosLauncher.Core.pdb")
+                    .Select(entry => new
+                    {
+                        path = entry.FullName,
+                        sha256 = wrongHash && entry.FullName == "TalosLauncher.Core.pdb" ? new string('0', 64) :
+                            Convert.ToHexString(SHA256.HashData(new byte[] { 0x42 }))
+                    })
+                    .ToArray();
+                using var manifest = package.CreateEntry("Resources/ReleaseManifest.json").Open();
+                JsonSerializer.Serialize(manifest, new { schemaVersion = 1, files = entries });
+            }
+            archive.Position = 0;
+            if (missingEntry || wrongHash)
+                Assert.Throws<InvalidDataException>(() => AppUpdateService.ValidateArchive(archive, verifyManifestHashes: true));
+            else
+                AppUpdateService.ValidateArchive(archive, verifyManifestHashes: true);
         }
 
         [Theory]
@@ -86,8 +118,14 @@ namespace TalosLauncher.Core.Tests
                 WriteFile(root, "wwwroot/assets/old.js", "old asset");
                 WriteFile(root, "load/resources.dat", "user resources");
                 WriteFile(root, "logs/app.log", "user logs");
+                WriteFile(root, "Obsolete.dll", "previous release");
+                WriteFile(root, "Modified.pdb", "local changes");
+                WriteFile(root, "Unknown.pdb", "local symbols");
+                WriteManifest(root, ("TalosLauncher.dll", "old code"), ("Obsolete.dll", "previous release"),
+                    ("Modified.pdb", "original symbols"), ("wwwroot/index.html", "old index"));
                 WriteFile(src, "TalosLauncher.dll", "new code");
                 WriteFile(src, "wwwroot/index.html", "new index");
+                WriteManifest(src, ("TalosLauncher.dll", "new code"), ("wwwroot/index.html", "new index"));
 
                 if (causeFailure)
                 {
@@ -97,20 +135,77 @@ namespace TalosLauncher.Core.Tests
                     Assert.Equal("old code", File.ReadAllText(Path.Combine(root, "TalosLauncher.dll")));
                     Assert.Equal("old index", File.ReadAllText(Path.Combine(root, "wwwroot", "index.html")));
                     Assert.True(File.Exists(Path.Combine(root, "wwwroot", "assets", "old.js")));
+                    Assert.Equal("previous release", File.ReadAllText(Path.Combine(root, "Obsolete.dll")));
                 }
                 else
                 {
-                    AppUpdateService.ReplaceInstalledFiles(root, src, backup);
+                    Assert.Equal(1, AppUpdateService.ReplaceInstalledFiles(root, src, backup));
                     Assert.Equal("new code", File.ReadAllText(Path.Combine(root, "TalosLauncher.dll")));
                     Assert.Equal("new index", File.ReadAllText(Path.Combine(root, "wwwroot", "index.html")));
                     Assert.False(File.Exists(Path.Combine(root, "wwwroot", "assets", "old.js")));
+                    Assert.False(File.Exists(Path.Combine(root, "Obsolete.dll")));
+                    Assert.Equal("previous release", File.ReadAllText(Path.Combine(backup, "Obsolete.dll")));
                 }
+                Assert.Equal("local changes", File.ReadAllText(Path.Combine(root, "Modified.pdb")));
+                Assert.Equal("local symbols", File.ReadAllText(Path.Combine(root, "Unknown.pdb")));
                 Assert.Equal("user resources", File.ReadAllText(Path.Combine(root, "load", "resources.dat")));
                 Assert.Equal("user logs", File.ReadAllText(Path.Combine(root, "logs", "app.log")));
             }
             finally
             {
                 Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void RetiresOnlyUnchangedLegacyFilesAbsentFromTheNewRelease()
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "talos-app-migration-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteFile(root, "TalosLauncher.pdb", "old original");
+                WriteFile(root, "Modified.pdb", "local copy");
+                WriteFile(root, "Kept.pdb", "still shipped");
+                WriteFile(root, "logs/app.log", "user log");
+                var current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["kept.pdb"] = Hash("still shipped") };
+                var previous = new Dictionary<string, string> {
+                    ["TalosLauncher.pdb"] = Hash("old original"),
+                    ["Modified.pdb"] = Hash("old original"),
+                    ["Kept.pdb"] = Hash("still shipped"),
+                    ["logs/app.log"] = Hash("user log")
+                };
+
+                Assert.Equal(1, AppUpdateService.RetireLegacyAssets(root, current, previous, out var retry));
+                Assert.False(retry);
+                Assert.False(File.Exists(Path.Combine(root, "TalosLauncher.pdb")));
+                Assert.True(File.Exists(Path.Combine(root, "Modified.pdb")));
+                Assert.True(File.Exists(Path.Combine(root, "Kept.pdb")));
+                Assert.Equal("user log", File.ReadAllText(Path.Combine(root, "logs", "app.log")));
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void UpdateDiagnosticsSurviveRemovalOfTheStagingDirectory()
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "talos-app-log-" + Guid.NewGuid().ToString("N"));
+            var stage = Directory.CreateDirectory(Path.Combine(root, ".talos-update-fixture")).FullName;
+            try
+            {
+                WriteFile(root, "logs/app.log", "main application log");
+                Assert.True(AppUpdateService.WriteUpdateLog(root, "rollback result", new IOException("disk fixture")));
+                Directory.Delete(stage);
+                var log = File.ReadAllText(Path.Combine(root, "logs", "update.log"));
+                Assert.Contains("rollback result", log);
+                Assert.Contains("disk fixture", log);
+                Assert.Equal("main application log", File.ReadAllText(Path.Combine(root, "logs", "app.log")));
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
             }
         }
 
@@ -156,5 +251,14 @@ namespace TalosLauncher.Core.Tests
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, value);
         }
+
+        private static void WriteManifest(string root, params (string Path, string Content)[] files) =>
+            WriteFile(root, "Resources/ReleaseManifest.json", JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                files = files.Select(file => new { path = file.Path, sha256 = Hash(file.Content) })
+            }));
+
+        private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
 }

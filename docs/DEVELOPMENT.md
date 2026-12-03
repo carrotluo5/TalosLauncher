@@ -220,15 +220,15 @@ Key UI test hooks exposed in React (`frontend/src`):
 
 ## 6. GitHub Releases and app updates
 
-Pushes to `master` or `main` build and test the Windows x64 app on GitHub Actions. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful run. To publish a stable release, change `Version` in `Directory.Build.props`, commit the change, and push the matching `vX.Y.Z` tag. The workflow requires the tag and product version to match.
+Pushes and pull requests targeting `master` or `main` build and test the Windows x64 app on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. To publish a stable release, change `Version` in `Directory.Build.props`, commit the change, and push the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes before creating the tag.
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag -a v0.2.0 -F path\to\release-notes.md
+git push origin v0.2.0
 ```
 
-The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from `D:\Talos`. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
+The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from `D:\Talos`. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. The Simplified Chinese installer requires Inno Setup 6.5 or later with `ChineseSimplified.isl`. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
 
 For `vX.Y.Z`, the release assets are `TalosLauncher-X.Y.Z-win-x64-setup.exe`, `TalosLauncher-X.Y.Z-win-x64-update.zip`, and `TalosLauncher-X.Y.Z-win-x64-update.zip.sha256`. The archive contains application files at its root. The workflow passes the generated ZIP to `AppUpdateTests.ValidatesBuiltReleaseArchive` through `TALOS_UPDATE_PACKAGE_TEST_PATH` before publishing. [Packaging script](../scripts/package-release.ps1)
 
-In the desktop app, open **设置 → 关于项目 → 检查更新**. When a newer stable release is available, **下载、安装并重启** downloads the update ZIP and its checksum from the same GitHub release. The app verifies the checksum before the updater replaces program files and restarts. The update uses the current Windows account and requires write access to the installation directory.
+In the desktop app, open **设置 → 关于项目 → 检查更新**. When a newer stable release is available, **下载、安装并重启** downloads the update ZIP and its checksum from the same GitHub release. The app verifies the checksum before the updater replaces program files and restarts. The shared installer and update payload contains `Resources/ReleaseManifest.json` with release file paths and SHA-256 hashes. Future updates use the old and new manifests to retire unchanged release files through the same backup and rollback as replacements. Update diagnostics are written to `logs/update.log` in the installation directory. The update uses the current Windows account and requires write access to the installation directory.

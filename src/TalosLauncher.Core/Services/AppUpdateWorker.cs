@@ -45,9 +45,9 @@ namespace TalosLauncher.Core.Services
                     throw new InvalidOperationException("已有启动器更新正在安装。");
                 EnsureUnlinked(update.Directory);
                 var worker = Path.Combine(update.Directory, WorkerDirectory);
+                var installation = GetInstallationDirectory();
                 try
                 {
-                    var installation = GetInstallationDirectory();
                     CopyWorkerFiles(installation, worker);
 
                     using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, ReadyEventPrefix + update.Id, out var createdNew);
@@ -80,8 +80,9 @@ namespace TalosLauncher.Core.Services
                     }
                     _prepared = null;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    WriteUpdateLog(installation, $"无法启动 {update.Info.LatestVersion} 的更新进程。", ex);
                     ClearPrepared();
                     throw;
                 }
@@ -105,6 +106,7 @@ namespace TalosLauncher.Core.Services
             string stage = null;
             var shouldRestart = false;
             var completed = false;
+            var authenticated = false;
             Exception failure = null;
             try
             {
@@ -129,6 +131,8 @@ namespace TalosLauncher.Core.Services
                 using var updateGuard = new Mutex(false, UpdateMutex, out var createdNew);
                 if (!createdNew) return true;
 
+                authenticated = true;
+                WriteUpdateLog(installation, $"开始安装 {expectedVersion}，等待启动器退出。");
                 ready.Set();
                 if (!parent.WaitForExit((int)TimeSpan.FromMinutes(2).TotalMilliseconds))
                     throw new TimeoutException("启动器未及时关闭，更新已取消。");
@@ -138,8 +142,9 @@ namespace TalosLauncher.Core.Services
                 var backup = Path.Combine(stage, "backup");
                 ExtractVerifiedPackage(package, source, checksum);
                 ValidateExtractedVersion(source, expectedVersion);
-                ReplaceInstalledFiles(installation, source, backup);
+                var retired = ReplaceInstalledFiles(installation, source, backup);
                 completed = true;
+                WriteUpdateLog(installation, $"已安装 {expectedVersion} 的程序文件，退役 {retired} 个已验证的旧文件。");
             }
             catch (UpdateRollbackException ex)
             {
@@ -151,8 +156,14 @@ namespace TalosLauncher.Core.Services
                 failure = ex;
             }
 
+            if (failure != null && authenticated)
+            {
+                var status = failure is UpdateRollbackException ? "文件还原失败，已保留备份。" :
+                    shouldRestart ? "已保留或还原旧版本。" : "未替换已安装文件。";
+                WriteUpdateLog(installation, $"安装 {expectedVersion} 失败。{status}", failure);
+            }
             if (completed || shouldRestart)
-                MarkStageComplete(stage);
+                MarkStageComplete(stage, installation);
             if (shouldRestart)
             {
                 try
@@ -162,40 +173,22 @@ namespace TalosLauncher.Core.Services
                         FileName = Path.Combine(installation, LauncherFileName),
                         WorkingDirectory = installation,
                         UseShellExecute = true
-                    });
+                    }) ?? throw new InvalidOperationException("无法重新启动 TalosLauncher。");
+                    WriteUpdateLog(installation, "已请求重新启动 TalosLauncher。");
                 }
                 catch (Exception ex)
                 {
+                    WriteUpdateLog(installation, "无法重新启动 TalosLauncher。", ex);
                     failure ??= ex;
                 }
             }
             if (failure != null)
             {
-                LogHelper.LogError(failure, "ApplyAppUpdate");
+                if (!authenticated)
+                    LogHelper.LogError(failure, "ApplyAppUpdate");
                 reportFailure?.Invoke(failure.Message);
             }
             return true;
-        }
-
-        public static void CleanupCompletedUpdates()
-        {
-            try
-            {
-                var installation = GetInstallationDirectory();
-                var stages = Directory.EnumerateDirectories(installation, StagePrefix + "*")
-                    .Where(path => Guid.TryParseExact(Path.GetFileName(path)[StagePrefix.Length..], "N", out _) &&
-                        File.Exists(Path.Combine(path, CompletedMarker)))
-                    .ToArray();
-                foreach (var stage in stages)
-                {
-                    for (var attempt = 0; attempt < 8 && !TryDeleteStage(stage); attempt++)
-                        Thread.Sleep(500);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                LogHelper.LogError(ex, "CleanupAppUpdates");
-            }
         }
 
         private static (string Id, string Directory) CreateStage()
@@ -250,12 +243,12 @@ namespace TalosLauncher.Core.Services
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
         }
 
-        private static void MarkStageComplete(string stage)
+        private static void MarkStageComplete(string stage, string installation)
         {
             try { File.WriteAllText(Path.Combine(stage, CompletedMarker), ""); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                LogHelper.LogError(ex, "MarkAppUpdateComplete");
+                WriteUpdateLog(installation, "无法记录更新暂存目录的完成状态。", ex);
             }
         }
 

@@ -21,10 +21,21 @@ namespace TalosLauncher.Core.Services
             "TalosLauncher.deps.json", "TalosLauncher.runtimeconfig.json"
         ];
 
-        internal static void ValidateArchive(Stream package)
+        internal static void ValidateArchive(Stream package, bool verifyManifestHashes = false)
         {
             using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
-            ReadArchiveFiles(archive);
+            var files = ReadArchiveFiles(archive);
+            var manifest = ReadArchiveManifest(files);
+            if (verifyManifestHashes)
+            {
+                if (manifest == null)
+                    throw new InvalidDataException("发行更新包缺少文件清单。");
+                foreach (var (path, expectedHash) in manifest)
+                {
+                    using var stream = files[path].Open();
+                    VerifyManifestHash(path, expectedHash, SHA256.HashData(stream));
+                }
+            }
         }
 
         private static Dictionary<string, ZipArchiveEntry> ReadArchiveFiles(ZipArchive archive)
@@ -39,9 +50,7 @@ namespace TalosLauncher.Core.Services
             {
                 var directory = entry.FullName.EndsWith('/');
                 var path = directory ? entry.FullName[..^1] : entry.FullName;
-                var segments = path.Split('/');
-                if (path.Length > 240 || segments.Any(segment => !IsPortablePathSegment(segment)) ||
-                    !IsPackagePath(segments, directory) ||
+                if (path.Length > 240 || !IsAllowedArchivePath(path, directory) ||
                     (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0 ||
                     ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000 ||
                     !paths.Add(path))
@@ -75,6 +84,12 @@ namespace TalosLauncher.Core.Services
                     throw new InvalidDataException($"更新包缺少必要文件：{required}");
             }
             return files;
+        }
+
+        private static bool IsAllowedArchivePath(string path, bool directory)
+        {
+            var segments = path.Split('/');
+            return segments.All(IsPortablePathSegment) && IsPackagePath(segments, directory);
         }
 
         private static bool IsPortablePathSegment(string segment)
@@ -117,6 +132,7 @@ namespace TalosLauncher.Core.Services
             package.Position = 0;
             using var archive = new ZipArchive(package, ZipArchiveMode.Read);
             var files = ReadArchiveFiles(archive);
+            var manifest = ReadArchiveManifest(files);
             Directory.CreateDirectory(destination);
             var buffer = new byte[81920];
             foreach (var (path, entry) in files)
@@ -125,6 +141,8 @@ namespace TalosLauncher.Core.Services
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 using var output = new FileStream(target, FileMode.CreateNew);
                 using var input = entry.Open();
+                var expectedFileHash = manifest?.GetValueOrDefault(path);
+                using var hash = expectedFileHash == null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 var remaining = entry.Length;
                 int count;
                 while ((count = input.Read(buffer)) > 0)
@@ -132,10 +150,13 @@ namespace TalosLauncher.Core.Services
                     if (count > remaining)
                         throw new InvalidDataException($"更新包文件尺寸无效：{path}");
                     output.Write(buffer, 0, count);
+                    hash?.AppendData(buffer.AsSpan(0, count));
                     remaining -= count;
                 }
                 if (remaining != 0)
                     throw new InvalidDataException($"更新包文件不完整：{path}");
+                if (hash != null)
+                    VerifyManifestHash(path, expectedFileHash, hash.GetHashAndReset());
             }
         }
 
@@ -147,9 +168,23 @@ namespace TalosLauncher.Core.Services
                 throw new InvalidDataException($"更新包中的程序版本与 GitHub 发行版本 {expectedVersion} 不一致。");
         }
 
-        internal static void ReplaceInstalledFiles(string installation, string source, string backup)
+        internal static int ReplaceInstalledFiles(string installation, string source, string backup)
         {
             var moves = new List<UpdateMove>();
+            var incomingManifest = ReadManifestFile(source);
+            var oldManifest = incomingManifest == null ? null : ReadInstalledManifest(installation);
+            if (oldManifest != null)
+            {
+                foreach (var (path, hash) in oldManifest)
+                {
+                    if (!incomingManifest.ContainsKey(path) && !path.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var relative = path.Replace('/', Path.DirectorySeparatorChar);
+                        moves.Add(new UpdateMove(installation, source, backup, relative, isDirectory: false, retiredHash: hash));
+                    }
+                }
+            }
+
             foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
             {
                 var relative = Path.GetRelativePath(source, file);
@@ -167,6 +202,7 @@ namespace TalosLauncher.Core.Services
             {
                 foreach (var move in moves)
                     move.Install();
+                return moves.Count(move => move.Retired);
             }
             catch (Exception updateError)
             {
@@ -191,19 +227,24 @@ namespace TalosLauncher.Core.Services
             private readonly string _replacement;
             private readonly string _original;
             private readonly bool _isDirectory;
+            private readonly string _retiredHash;
             private bool _backedUp;
             private bool _installed;
 
-            public UpdateMove(string root, string source, string backup, string relative, bool isDirectory)
+            public UpdateMove(string root, string source, string backup, string relative, bool isDirectory, string retiredHash = null)
             {
                 _target = Path.Combine(root, relative);
                 _replacement = Path.Combine(source, relative);
                 _original = Path.Combine(backup, relative);
                 _isDirectory = isDirectory;
+                _retiredHash = retiredHash;
             }
+
+            public bool Retired => _retiredHash != null && _backedUp;
 
             public void CheckDestination()
             {
+                if (_retiredHash != null) return;
                 EnsureUnlinked(_target);
                 if ((_isDirectory && File.Exists(_target)) || (!_isDirectory && Directory.Exists(_target)))
                     throw new IOException($"更新目标路径的文件类型不匹配：{_target}");
@@ -211,16 +252,41 @@ namespace TalosLauncher.Core.Services
 
             public void Install()
             {
+                if (_retiredHash != null)
+                {
+                    RetireOwnedFile();
+                    return;
+                }
                 CheckDestination();
                 Directory.CreateDirectory(Path.GetDirectoryName(_target));
                 if (_isDirectory ? Directory.Exists(_target) : File.Exists(_target))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(_original));
-                    Move(_target, _original);
-                    _backedUp = true;
-                }
+                    BackUp();
                 Move(_replacement, _target);
                 _installed = true;
+            }
+
+            private void RetireOwnedFile()
+            {
+                var verified = false;
+                try
+                {
+                    ChangeMatchingReleaseFile(_target, _retiredHash, () =>
+                    {
+                        verified = true;
+                        BackUp();
+                    });
+                }
+                catch (Exception ex) when (!verified && ex is (InvalidDataException or IOException or UnauthorizedAccessException))
+                {
+                    // A file whose ownership could not be checked remains in place.
+                }
+            }
+
+            private void BackUp()
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_original));
+                Move(_target, _original);
+                _backedUp = true;
             }
 
             public void RollBack()

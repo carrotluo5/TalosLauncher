@@ -106,7 +106,6 @@ namespace TalosLauncher.Host
 
             try
             {
-                _ = Task.Run(AppUpdateService.CleanupCompletedUpdates);
                 CoreBootstrap.Initialize();
                 LogHelper.Log("TalosLauncher starting...");
 

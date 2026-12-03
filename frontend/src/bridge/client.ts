@@ -462,7 +462,7 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
         customVideoBgPaths: {},
         selectedIconName: 'Endfield',
         isElevated: false,
-        appVersion: '0.1.0',
+        appVersion: '0.2.0',
         configDir: 'C:\\Users\\Preview\\AppData\\Local\\TalosLauncher',
         payloadDir: 'D:\\TalosLauncher\\load',
         logsDir: 'D:\\TalosLauncher\\logs',
