@@ -22,7 +22,7 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesesimplified"; MessagesFile: "Languages\ChineseSimplified.isl"
 
 [CustomMessages]
 chinesesimplified.WebView2Required=安装 TalosLauncher 需要 Microsoft Edge WebView2 运行时。要打开微软下载页面吗？安装运行时后，请重新运行此安装程序。

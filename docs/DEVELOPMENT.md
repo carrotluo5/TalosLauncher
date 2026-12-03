@@ -227,7 +227,7 @@ git tag -a v0.2.0 -F path\to\release-notes.md
 git push origin v0.2.0
 ```
 
-The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from `D:\Talos`. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. The Simplified Chinese installer requires Inno Setup 6.5 or later with `ChineseSimplified.isl`. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
+The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from `D:\Talos`. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. The Inno Setup 6 installer uses the Simplified Chinese message file tracked in the installer directory. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
 
 For `vX.Y.Z`, the release assets are `TalosLauncher-X.Y.Z-win-x64-setup.exe`, `TalosLauncher-X.Y.Z-win-x64-update.zip`, and `TalosLauncher-X.Y.Z-win-x64-update.zip.sha256`. The archive contains application files at its root. The workflow passes the generated ZIP to `AppUpdateTests.ValidatesBuiltReleaseArchive` through `TALOS_UPDATE_PACKAGE_TEST_PATH` before publishing. [Packaging script](../scripts/package-release.ps1)
 
