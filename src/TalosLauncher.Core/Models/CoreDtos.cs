@@ -224,6 +224,8 @@ namespace TalosLauncher.Core.Models
         public bool CheckGameUpdates { get; set; }
         public bool ArchiveLauncherImages { get; set; }
         public bool HideToolSidebar { get; set; }
+        public bool ShowGameData { get; set; } = true;
+        public bool GameDataExpanded { get; set; }
         public bool UseHardLink { get; set; }
         public string AccentMode { get; set; } = "game";
         public bool EnableVideoBackground { get; set; } = true;
@@ -231,9 +233,93 @@ namespace TalosLauncher.Core.Models
         public Dictionary<string, string> CustomVideoBgPaths { get; set; } = new();
         public string SelectedIconName { get; set; } = "";
         public bool IsElevated { get; set; }
-        public string AppVersion { get; set; } = "0.1.0";
+        public string AppVersion { get; set; } = "";
         public string ConfigDir { get; set; } = "";
         public string PayloadDir { get; set; } = "";
         public string LogsDir { get; set; } = "";
+    }
+
+    public sealed class SignProviderStateDto
+    {
+        public string Provider { get; set; } = ""; // "skyland" | "skport"
+        public int TokenCount { get; set; }
+        public List<string> MaskedTokens { get; set; } = new();
+        public bool SignEnabled { get; set; }
+        public bool StartupSignEnabled { get; set; }
+        public string LastAutoSignDate { get; set; } = "";
+        public List<string> Logs { get; set; } = new();
+    }
+
+    public sealed class SkylandQrLoginDto
+    {
+        public string ScanId { get; set; } = "";
+        public string ScanUrl { get; set; } = "";
+    }
+
+    public sealed class SkylandQrPollDto
+    {
+        public int Status { get; set; }
+        public string Message { get; set; } = "";
+        public bool Completed { get; set; }
+        public bool Expired { get; set; }
+        public SignProviderStateDto State { get; set; }
+    }
+
+    public sealed class SignRunResultDto
+    {
+        public bool Success { get; set; }
+        public int Succeeded { get; set; }
+        public int Failed { get; set; }
+        public List<string> Messages { get; set; } = new();
+        public SignProviderStateDto State { get; set; }
+    }
+
+    public sealed class SignProgressEvent
+    {
+        public string Provider { get; set; } = "";
+        public string Message { get; set; } = "";
+        public bool Done { get; set; }
+        public bool Success { get; set; }
+    }
+
+    public sealed class DashboardRoleSummaryDto
+    {
+        public string Uid { get; set; } = "";
+        public string Nickname { get; set; } = "";
+    }
+
+    public sealed class DashboardMetricDto
+    {
+        public string IconName { get; set; } = "";
+        public string IconUrl { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string Current { get; set; } = "";
+        public string Total { get; set; } = "";
+        public double? RatioPercent { get; set; }
+        public string RawText { get; set; } = "";
+    }
+
+    public sealed class GameDashboardDto
+    {
+        public string IconName { get; set; } = "";
+        public bool SupportsGameData { get; set; }
+        public bool Visible { get; set; } = true;
+        public bool Expanded { get; set; }
+        public string WeeklyPlaytime { get; set; } = "";
+        public string TotalPlaytime { get; set; } = "";
+        public string PlaytimeSummary { get; set; } = "";
+        public bool HasData { get; set; }
+        public bool Loading { get; set; }
+        public string PlayerName { get; set; } = "";
+        public string PlayerLevel { get; set; } = "";
+        public string SelectedUid { get; set; } = "";
+        public int SelectedIndex { get; set; }
+        public int RoleCount { get; set; }
+        public List<DashboardRoleSummaryDto> Roles { get; set; } = new();
+        public List<DashboardMetricDto> Metrics { get; set; } = new();
+        public string StatusMessage { get; set; } = "";
+        public string EmptyMessage { get; set; } = "";
+        public string Disclaimer { get; set; } = "";
+        public bool NeedsSkylandLogin { get; set; }
     }
 }

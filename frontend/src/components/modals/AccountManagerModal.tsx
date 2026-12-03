@@ -17,6 +17,7 @@ export function AccountManagerModal() {
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
   const accountsMap = useLauncherStore((s) => s.accounts);
   const loadAccounts = useLauncherStore((s) => s.loadAccounts);
+  const setDefaultAccount = useLauncherStore((s) => s.setDefaultAccount);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const closeModal = useLauncherStore((s) => s.closeModal);
 
@@ -28,6 +29,7 @@ export function AccountManagerModal() {
   const [editingText, setEditingText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [isSettingDefault, setIsSettingDefault] = useState(false);
 
   if (!game) return null;
 
@@ -56,16 +58,17 @@ export function AccountManagerModal() {
     }
   };
 
-  const handleSwitchNow = async (id: string, remark: string) => {
-    setBusyId(id);
+  const handleSetDefault = async (id: string, remark?: string) => {
+    if (isSettingDefault) return;
+    const apply = remark !== undefined;
+    setIsSettingDefault(true);
     try {
-      await rpc('accounts.switch', { iconName: game.iconName, accountId: id });
-      await loadAccounts(game.iconName);
-      pushToast('success', `已切换为「${remark}」并设为默认账号。`);
+      await setDefaultAccount(game.iconName, id, apply);
+      if (apply) pushToast('success', `已切换为「${remark}」并设为默认账号。`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyId(null);
+      setIsSettingDefault(false);
     }
   };
 
@@ -216,8 +219,8 @@ export function AccountManagerModal() {
                     {acc.hasSnapshot && (
                       <button
                         type="button"
-                        disabled={busyId === acc.id}
-                        onClick={() => void handleSwitchNow(acc.id, acc.remark)}
+                        disabled={busyId === acc.id || isSettingDefault}
+                        onClick={() => void handleSetDefault(acc.id, acc.remark)}
                         className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12"
                         title="立即写入此账号缓存"
                       >
@@ -228,12 +231,8 @@ export function AccountManagerModal() {
 
                     <button
                       type="button"
-                      onClick={() =>
-                        void rpc('accounts.setDefault', {
-                          iconName: game.iconName,
-                          accountId: acc.id,
-                        }).then(() => loadAccounts(game.iconName))
-                      }
+                      disabled={isSettingDefault}
+                      onClick={() => void handleSetDefault(acc.id)}
                       className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-300 transition hover:bg-white/12 hover:text-amber-300"
                       title="设为默认"
                     >

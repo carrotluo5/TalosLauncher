@@ -1,0 +1,107 @@
+name: Windows build and release
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate version and prepare pinned plugin dependencies
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Directory.Build.props must define a stable version in X.Y.Z format."
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match the product version v$version."
+          }
+          & ./scripts/bootstrap-third-party.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build frontend
+        working-directory: frontend
+        shell: pwsh
+        run: |
+          npm.cmd ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd run build
+          exit $LASTEXITCODE
+      - name: Run Core tests
+        run: dotnet test src/TalosLauncher.Core.Tests/TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64
+      - name: Publish Windows x64 app
+        shell: pwsh
+        run: |
+          $buildDirectory = Join-Path $env:RUNNER_TEMP 'talos-build'
+          $publishDirectory = Join-Path $env:RUNNER_TEMP 'talos-publish'
+          dotnet publish src/TalosLauncher.Host/TalosLauncher.Host.csproj -c Release -p:Platform=x64 -p:TalosReleaseBuild=true "-p:TalosPackagingOutputPath=$buildDirectory" "-p:GitHubRepository=$env:GITHUB_REPOSITORY" -o $publishDirectory
+          exit $LASTEXITCODE
+      - name: Locate Inno Setup
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup 6 was not found.' }
+          "TALOS_INNO_COMPILER=$compiler" >> $env:GITHUB_ENV
+      - name: Build installer and update package
+        shell: pwsh
+        run: |
+          & ./scripts/package-release.ps1 -PublishDirectory (Join-Path $env:RUNNER_TEMP 'talos-publish') -OutputDirectory (Join-Path $env:RUNNER_TEMP 'talos-release') -InnoCompiler $env:TALOS_INNO_COMPILER -GitHubRepository $env:GITHUB_REPOSITORY
+      - name: Validate archive with the application updater
+        shell: pwsh
+        run: |
+          $releaseDirectory = Join-Path $env:RUNNER_TEMP 'talos-release'
+          $version = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          $env:TALOS_UPDATE_PACKAGE_TEST_PATH = Join-Path $releaseDirectory "TalosLauncher-$version-win-x64-update.zip"
+          dotnet test src/TalosLauncher.Core.Tests/TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --filter 'FullyQualifiedName~ValidatesBuiltReleaseArchive'
+          exit $LASTEXITCODE
+      - name: Upload release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: TalosLauncher-win-x64
+          path: ${{ runner.temp }}/talos-release/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TalosLauncher-win-x64
+          path: assets
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          stem="TalosLauncher-${version}-win-x64"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest --title "TalosLauncher $version" \
+            "assets/${stem}-setup.exe" "assets/${stem}-update.zip" "assets/${stem}-update.zip.sha256"

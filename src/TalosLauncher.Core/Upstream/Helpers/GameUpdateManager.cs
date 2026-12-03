@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -21,6 +22,7 @@ namespace XelLauncher.Helpers
         private volatile GameUpdateProgress _lastProgress;
         private readonly object _pauseLock = new();
         private volatile bool _mutationStarted;
+        private volatile bool _finished;
 
         internal ActiveGameUpdate(
             string requestedIconName,
@@ -40,24 +42,40 @@ namespace XelLauncher.Helpers
         public Task Task { get; internal set; }
         public GameUpdateProgress LastProgress => _lastProgress;
         public bool IsCancellationRequested => _cts.IsCancellationRequested;
-        public bool CanPause => !_mutationStarted &&
+        public bool CanPause => !_finished && !_mutationStarted && !_cts.IsCancellationRequested &&
             _lastProgress?.State.HasFlag(InstallProgressState.Download) == true;
         public event Action<GameUpdateProgress> ProgressChanged;
-        internal event Action<ActiveGameUpdate> CancelRequested;
 
         public bool Cancel()
         {
             // Cancelling while archives are being extracted, patched, removed, or
             // committed can leave the installation half-applied. Only the download
             // stage uses resumable .tmp files and is safe to pause.
+            Task cancellation;
             lock (_pauseLock)
             {
-                if (!CanPause || _cts.IsCancellationRequested)
+                if (!CanPause)
                     return false;
-                _cts.Cancel();
+                cancellation = _cts.CancelAsync();
             }
-            CancelRequested?.Invoke(this);
+            if (!cancellation.IsCompletedSuccessfully)
+                _ = LogCancellationFailureAsync(cancellation);
             return true;
+        }
+
+        private async Task LogCancellationFailureAsync(Task cancellation)
+        {
+            try { await cancellation.ConfigureAwait(false); }
+            catch (Exception ex) { LogHelper.LogError(ex, $"Cancel game update: {IconName} | {InstallPath}"); }
+        }
+
+        internal bool Finish()
+        {
+            lock (_pauseLock)
+            {
+                _finished = true;
+                return _cts.IsCancellationRequested;
+            }
         }
 
         internal CancellationToken Token => _cts.Token;
@@ -91,6 +109,7 @@ namespace XelLauncher.Helpers
     {
         private static readonly object SyncRoot = new();
         private static readonly Dictionary<string, ActiveGameUpdate> ActiveUpdates = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, long> UpdateGenerations = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> PausedUpdatePaths = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, DateTimeOffset> CompletedUpdates = new(StringComparer.OrdinalIgnoreCase);
 
@@ -127,9 +146,9 @@ namespace XelLauncher.Helpers
 
                     var update = new ActiveGameUpdate(
                         requestedIconName, iconName, installPath, operationLease);
+                    UpdateGenerations.AddOrUpdate(key, 1, (_, generation) => generation + 1);
                     PausedUpdatePaths.Remove(key);
                     CompletedUpdates.Remove(GetCompletedKey(iconName, installPath));
-                    update.CancelRequested += MarkPaused;
                     ActiveUpdates[key] = update;
                     update.Task = RunAsync(key, update);
                     LogHelper.Log(
@@ -146,14 +165,23 @@ namespace XelLauncher.Helpers
             }
         }
 
-        public static ActiveGameUpdate Find(string installPath)
+        public static ActiveGameUpdate Find(string installPath) => GetState(installPath, out _);
+
+        internal static long GetGeneration(string installPath) =>
+            !string.IsNullOrWhiteSpace(installPath) && UpdateGenerations.TryGetValue(GetKey(installPath), out var generation)
+                ? generation : 0;
+
+        internal static ActiveGameUpdate GetState(string installPath, out bool paused)
         {
+            paused = false;
+            if (string.IsNullOrWhiteSpace(installPath)) return null;
             var key = GetKey(installPath);
             lock (SyncRoot)
             {
-                return ActiveUpdates.TryGetValue(key, out var update) && !update.Task.IsCompleted
-                    ? update
-                    : null;
+                if (ActiveUpdates.TryGetValue(key, out var update) && !update.Task.IsCompleted)
+                    return update;
+                paused = PausedUpdatePaths.Contains(key);
+                return null;
             }
         }
 
@@ -189,16 +217,6 @@ namespace XelLauncher.Helpers
                 CompletedUpdates.Remove(key);
                 return false;
             }
-        }
-
-        private static void MarkPaused(ActiveGameUpdate update)
-        {
-            var key = GetKey(update.InstallPath);
-            lock (SyncRoot)
-            {
-                PausedUpdatePaths.Add(key);
-            }
-            LogHelper.Log($"Game update pause requested: {update.IconName} | {update.InstallPath}");
         }
 
         private static async Task RunAsync(string key, ActiveGameUpdate update)
@@ -243,12 +261,15 @@ namespace XelLauncher.Helpers
             }
             finally
             {
-                update.CancelRequested -= MarkPaused;
-                update.ReleaseOperationLease();
+                var paused = update.Finish();
                 lock (SyncRoot)
                 {
                     if (ActiveUpdates.TryGetValue(key, out var current) && ReferenceEquals(current, update))
+                    {
+                        if (paused) PausedUpdatePaths.Add(key);
                         ActiveUpdates.Remove(key);
+                    }
+                    update.ReleaseOperationLease();
                 }
             }
         }

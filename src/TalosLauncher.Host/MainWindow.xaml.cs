@@ -5,7 +5,10 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
+using Media = System.Windows.Media;
+using MediaAnim = System.Windows.Media.Animation;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 using TalosLauncher.Core.Services;
@@ -37,6 +40,8 @@ namespace TalosLauncher.Host
             _isElevated = isElevated;
             _startHidden = startHidden;
             InitializeComponent();
+            WebView.DefaultBackgroundColor = Color.Transparent;
+            ApplyIslandClip();
 
             _bridge = new BridgeDispatcher(this, isElevated);
 
@@ -72,11 +77,14 @@ namespace TalosLauncher.Host
                 var iconsDir = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon");
                 Directory.CreateDirectory(iconsDir);
 
+                Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "00FFFFFF");
+
                 var env = await CoreWebView2Environment.CreateAsync(
                     browserExecutableFolder: null,
                     userDataFolder: LauncherPaths.WebView2UserDataDir);
 
                 await WebView.EnsureCoreWebView2Async(env);
+                WebView.DefaultBackgroundColor = Color.Transparent;
 
                 var core = WebView.CoreWebView2;
                 core.Settings.AreDefaultContextMenusEnabled = Debugger.IsAttached;
@@ -194,11 +202,45 @@ namespace TalosLauncher.Host
             SendMessage(hwnd, WmNclButtonDown, new IntPtr(HtCaption), IntPtr.Zero);
         }
 
+        private void ApplyIslandClip()
+        {
+            if (WebView == null) return;
+
+            var group = new Media.GeometryGroup();
+            group.Children.Add(new Media.RectangleGeometry(new Rect(12, 12, 94, 716), 16, 16));
+            group.Children.Add(new Media.RectangleGeometry(new Rect(116, 12, 1152, 716), 16, 16));
+            group.Freeze();
+            WebView.Clip = group;
+        }
+
+        public void SetOverlayMode(bool active)
+        {
+            if (OuterGlassDimmer == null) return;
+
+            var animation = new MediaAnim.DoubleAnimation
+            {
+                To = active ? 1.0 : 0.0,
+                Duration = new Duration(TimeSpan.FromMilliseconds(200)),
+                EasingFunction = new MediaAnim.CubicEase { EasingMode = MediaAnim.EasingMode.EaseOut }
+            };
+            OuterGlassDimmer.BeginAnimation(OpacityProperty, animation, MediaAnim.HandoffBehavior.SnapshotAndReplace);
+        }
+
+        private void OuterGlassShell_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed) return;
+            try
+            {
+                DragMove();
+            }
+            catch
+            {
+            }
+        }
+
         public void ToggleMaximize()
         {
-            WindowState = WindowState == WindowState.Maximized
-                ? WindowState.Normal
-                : WindowState.Maximized;
+            // Window size is fixed to match the official launcher layout; maximizing is disabled.
         }
 
         public object GetWindowStateDto() => new
@@ -289,7 +331,9 @@ namespace TalosLauncher.Host
 
         private void InitializeTrayIcon()
         {
-            var icoPath = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon", "icon.ico");
+            var talosIco = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon", "talos.ico");
+            var fallbackIco = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon", "icon.ico");
+            var icoPath = File.Exists(talosIco) ? talosIco : fallbackIco;
             Icon trayIco = File.Exists(icoPath)
                 ? new Icon(icoPath)
                 : SystemIcons.Application;
@@ -311,10 +355,13 @@ namespace TalosLauncher.Host
 
         private void OnWindowStateChanged(object sender, EventArgs e)
         {
-            RootGrid.Margin = WindowState == WindowState.Maximized
-                ? new Thickness(7)
-                : new Thickness(0);
+            if (WindowState == WindowState.Maximized)
+            {
+                WindowState = WindowState.Normal;
+                return;
+            }
 
+            RootGrid.Margin = new Thickness(0);
             _bridge.PushEvent("window:stateChanged", GetWindowStateDto());
         }
 

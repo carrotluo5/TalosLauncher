@@ -11,7 +11,8 @@ namespace TalosLauncher.Core.Services
         public string SelectedIconName { get; set; } = "";
         public Dictionary<string, string> CustomVideoBgPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public bool EnableVideoBackground { get; set; } = true;
-        public bool RequireAdminOnStartup { get; set; } = false;
+        public bool RequireAdminOnStartup { get; set; } = true;
+        public int StartupElevationSchemaVersion { get; set; } = 0;
         public bool LegacyImportDismissed { get; set; } = false;
         public string LegacyImportCompletedAtUtc { get; set; } = "";
         public string AccentMode { get; set; } = "game"; // "game" | "endfield" | "arknights"
@@ -19,12 +20,23 @@ namespace TalosLauncher.Core.Services
 
     public static class TalosUiPreferences
     {
+        internal const int CurrentStartupElevationSchemaVersion = 1;
         private static readonly object SyncLock = new();
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             WriteIndented = true,
             PropertyNameCaseInsensitive = true
         };
+
+        internal static bool ApplyMigrations(TalosUiPreferencesData data)
+        {
+            if (data == null || data.StartupElevationSchemaVersion >= CurrentStartupElevationSchemaVersion)
+                return false;
+
+            data.RequireAdminOnStartup = true;
+            data.StartupElevationSchemaVersion = CurrentStartupElevationSchemaVersion;
+            return true;
+        }
 
         public static TalosUiPreferencesData Load()
         {
@@ -34,17 +46,32 @@ namespace TalosLauncher.Core.Services
                 {
                     var path = LauncherPaths.TalosUiPrefsFile;
                     if (!File.Exists(path))
-                        return new TalosUiPreferencesData();
+                    {
+                        return new TalosUiPreferencesData
+                        {
+                            RequireAdminOnStartup = true,
+                            StartupElevationSchemaVersion = CurrentStartupElevationSchemaVersion
+                        };
+                    }
 
                     var json = File.ReadAllText(path, Encoding.UTF8);
                     var data = JsonSerializer.Deserialize<TalosUiPreferencesData>(json, JsonOptions)
                                ?? new TalosUiPreferencesData();
                     data.CustomVideoBgPaths ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (ApplyMigrations(data))
+                    {
+                        try { Save(data); }
+                        catch { }
+                    }
                     return data;
                 }
                 catch
                 {
-                    return new TalosUiPreferencesData();
+                    return new TalosUiPreferencesData
+                    {
+                        RequireAdminOnStartup = true,
+                        StartupElevationSchemaVersion = CurrentStartupElevationSchemaVersion
+                    };
                 }
             }
         }
@@ -56,6 +83,8 @@ namespace TalosLauncher.Core.Services
             {
                 Directory.CreateDirectory(LauncherPaths.DefaultConfigDir);
                 data.CustomVideoBgPaths ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (data.StartupElevationSchemaVersion < CurrentStartupElevationSchemaVersion)
+                    data.StartupElevationSchemaVersion = CurrentStartupElevationSchemaVersion;
                 var json = JsonSerializer.Serialize(data, JsonOptions);
                 var tempPath = LauncherPaths.TalosUiPrefsFile + $".{Guid.NewGuid():N}.tmp";
                 File.WriteAllText(tempPath, json, new UTF8Encoding(false));

@@ -106,7 +106,11 @@ namespace TalosLauncher.Core.Services
                             channel.GetDisplayName(isEn)));
                 }
 
-                cfg.Games.Add(new GameEntry
+                var insertIndex = ComputeCanonicalInsertIndex(
+                    cfg.Games.Select(g => g?.IconName).ToList(),
+                    channel.IconName);
+
+                cfg.Games.Insert(insertIndex, new GameEntry
                 {
                     Name = channel.StoreName,
                     IconName = channel.IconName,
@@ -116,6 +120,28 @@ namespace TalosLauncher.Core.Services
 
             return ListConfiguredGames().First(g =>
                 string.Equals(g.IconName, channel.IconName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static int ComputeCanonicalInsertIndex(IReadOnlyList<string> existingIconNames, string incomingIconName)
+        {
+            var canonicalOrder = GameChannelCatalog.Channels
+                .Select((ch, idx) => (ch.IconName, idx))
+                .ToDictionary(x => x.IconName, x => x.idx, StringComparer.OrdinalIgnoreCase);
+
+            var canonicalIncoming = GameChannelCatalog.Get(incomingIconName)?.IconName ?? incomingIconName ?? "";
+            if (!canonicalOrder.TryGetValue(canonicalIncoming, out var targetIdx))
+                return existingIconNames.Count;
+
+            for (int i = 0; i < existingIconNames.Count; i++)
+            {
+                var existing = existingIconNames[i];
+                if (string.IsNullOrWhiteSpace(existing)) continue;
+                var canonicalExisting = GameChannelCatalog.Get(existing)?.IconName ?? existing;
+                if (canonicalOrder.TryGetValue(canonicalExisting, out var existingIdx) && existingIdx > targetIdx)
+                    return i;
+            }
+
+            return existingIconNames.Count;
         }
 
         public static void RemoveGame(string iconName)

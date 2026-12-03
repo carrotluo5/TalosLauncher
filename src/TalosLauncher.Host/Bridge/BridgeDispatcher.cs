@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,13 +24,20 @@ namespace TalosLauncher.Host.Bridge
 
         private readonly MainWindow _window;
         private readonly bool _isElevated;
+        private readonly AppUpdateService _appUpdates;
         private string _selectedIconName = "";
+        private int _startupAutoSignStarted;
+        private int _installingAppUpdate;
         private bool _disposed;
 
         public BridgeDispatcher(MainWindow window, bool isElevated)
         {
             _window = window ?? throw new ArgumentNullException(nameof(window));
             _isElevated = isElevated;
+            var assembly = typeof(BridgeDispatcher).Assembly;
+            var repository = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(attribute => attribute.Key == "GitHubRepository")?.Value;
+            _appUpdates = new AppUpdateService(repository, assembly.GetName().Version.ToString(3));
             _selectedIconName = TalosUiPreferences.Load().SelectedIconName ?? "";
 
             GameStatusService.StatusChanged += OnGameStatusChanged;
@@ -39,6 +47,8 @@ namespace TalosLauncher.Host.Bridge
             GameLifecycleService.PostLaunchWindowActionRequested += OnPostLaunchWindowAction;
             GameLifecycleService.RestoreWindowRequested += OnRestoreWindowRequested;
             ServerPayloadService.ProgressChanged += OnPayloadProgress;
+            SignService.SignProgress += OnSignProgress;
+            DashboardService.DashboardUpdated += OnDashboardUpdated;
 
             GameStatusService.StartMonitor(() => _selectedIconName);
         }
@@ -94,6 +104,8 @@ namespace TalosLauncher.Host.Bridge
 
                 var data = await DispatchMethodAsync(req.Method, req.Params).ConfigureAwait(false);
                 SendResponse(new RpcResponse { Id = req.Id, Ok = true, Data = data });
+                if (req.Method == "app.installUpdate")
+                    _ = _window.Dispatcher.BeginInvoke(_window.ForceQuit);
             }
             catch (Exception ex)
             {
@@ -143,6 +155,22 @@ namespace TalosLauncher.Host.Bridge
                         : games.FirstOrDefault()?.IconName ?? "";
                     _selectedIconName = selected;
 
+                    if (Interlocked.Exchange(ref _startupAutoSignStarted, 1) == 0)
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            var notes = await SignService.RunStartupDueAutoSignsAsync().ConfigureAwait(false);
+                            foreach (var (success, message) in notes)
+                            {
+                                PushEvent("app:toast", new
+                                {
+                                    kind = success ? "success" : "warn",
+                                    message
+                                });
+                            }
+                        });
+                    }
+
                     return new
                     {
                         settings,
@@ -152,6 +180,36 @@ namespace TalosLauncher.Host.Bridge
                         selectedIconName = selected,
                         windowState = _window.GetWindowStateDto()
                     };
+                }
+
+                case "app.checkUpdate":
+                    return await _appUpdates.CheckAsync().ConfigureAwait(false);
+
+                case "app.prepareUpdate":
+                    return await _appUpdates.PrepareAsync().ConfigureAwait(false);
+
+                case "app.installUpdate":
+                {
+                    if (Interlocked.Exchange(ref _installingAppUpdate, 1) != 0)
+                        throw new InvalidOperationException("启动器正在安装更新。");
+
+                    var exitReserved = false;
+                    try
+                    {
+                        exitReserved = LinkedClientOperationCoordinator.TryBeginExit();
+                        if (!exitReserved)
+                            throw new InvalidOperationException("游戏目录正在维护，请等待操作结束后再更新启动器。");
+
+                        await Task.Run(_appUpdates.StartPreparedUpdate).ConfigureAwait(false);
+                        return true;
+                    }
+                    catch
+                    {
+                        if (exitReserved)
+                            LinkedClientOperationCoordinator.CancelExit();
+                        Volatile.Write(ref _installingAppUpdate, 0);
+                        throw;
+                    }
                 }
 
                 case "app.openExternal":
@@ -187,6 +245,13 @@ namespace TalosLauncher.Host.Bridge
 
                 case "window.getState":
                     return await _window.Dispatcher.InvokeAsync(() => _window.GetWindowStateDto());
+
+                case "window.setOverlayMode":
+                {
+                    var active = GetBool(args, "active") ?? false;
+                    await _window.Dispatcher.InvokeAsync(() => _window.SetOverlayMode(active));
+                    return true;
+                }
 
                 case "window.relaunchAsAdmin":
                     await _window.Dispatcher.InvokeAsync(() => Program.RelaunchAsAdministrator());
@@ -266,7 +331,8 @@ namespace TalosLauncher.Host.Bridge
                     await GameLifecycleService.LaunchAsync(
                         iconName,
                         accountId,
-                        title => _window.Dispatcher.InvokeAsync(() => _window.PickFolder(title, null)).Task)
+                        title => _window.Dispatcher.InvokeAsync(() => _window.PickFolder(title, null)).Task,
+                        isElevated: _isElevated)
                         .ConfigureAwait(false);
                     return true;
                 }
@@ -429,6 +495,100 @@ namespace TalosLauncher.Host.Bridge
                     return SettingsService.GetLogsText(maxLines);
                 }
 
+                case "sign.getSkyland":
+                    return SignService.GetSkylandState();
+
+                case "sign.skylandCreateQr":
+                    return await SignService.CreateSkylandQrAsync().ConfigureAwait(false);
+
+                case "sign.skylandPollQr":
+                    return await SignService.PollSkylandQrAsync(RequireString(args, "scanId")).ConfigureAwait(false);
+
+                case "sign.skylandSendCode":
+                    await SignService.SendSkylandPhoneCodeAsync(RequireString(args, "phone")).ConfigureAwait(false);
+                    return true;
+
+                case "sign.skylandLoginCode":
+                    return await SignService.LoginSkylandByPhoneCodeAsync(
+                        RequireString(args, "phone"),
+                        RequireString(args, "code")).ConfigureAwait(false);
+
+                case "sign.skylandLoginPassword":
+                    return await SignService.LoginSkylandByPasswordAsync(
+                        RequireString(args, "phone"),
+                        RequireString(args, "password")).ConfigureAwait(false);
+
+                case "sign.skylandAddTokens":
+                    return SignService.AppendSkylandTokens(RequireString(args, "tokens"));
+
+                case "sign.skylandRemoveToken":
+                    return SignService.RemoveSkylandToken(GetInt(args, "index") ?? -1);
+
+                case "sign.skylandClearTokens":
+                    return SignService.ClearSkylandTokens();
+
+                case "sign.skylandSignNow":
+                    return await SignService.SignSkylandNowAsync().ConfigureAwait(false);
+
+                case "sign.skylandUpdateSettings":
+                    return SignService.UpdateSkylandSettings(
+                        GetBool(args, "signEnabled"),
+                        GetBool(args, "startupSignEnabled"));
+
+                case "sign.skylandClearLogs":
+                    return SignService.ClearSkylandLogs();
+
+                case "sign.getSkport":
+                    return SignService.GetSkportState();
+
+                case "sign.skportLoginPassword":
+                    return await SignService.LoginSkportByPasswordAsync(
+                        RequireString(args, "account"),
+                        RequireString(args, "password")).ConfigureAwait(false);
+
+                case "sign.skportAddTokens":
+                    return SignService.AppendSkportTokens(RequireString(args, "tokens"));
+
+                case "sign.skportRemoveToken":
+                    return SignService.RemoveSkportToken(GetInt(args, "index") ?? -1);
+
+                case "sign.skportClearTokens":
+                    return SignService.ClearSkportTokens();
+
+                case "sign.skportSignNow":
+                    return await SignService.SignSkportNowAsync().ConfigureAwait(false);
+
+                case "sign.skportUpdateSettings":
+                    return SignService.UpdateSkportSettings(
+                        GetBool(args, "signEnabled"),
+                        GetBool(args, "startupSignEnabled"));
+
+                case "sign.skportClearLogs":
+                    return SignService.ClearSkportLogs();
+
+                case "dashboard.get":
+                    return DashboardService.GetCachedDashboard(RequireString(args, "iconName"));
+
+                case "dashboard.refresh":
+                    return await DashboardService.RefreshDashboardAsync(
+                        RequireString(args, "iconName"),
+                        GetBool(args, "force") ?? false).ConfigureAwait(false);
+
+                case "dashboard.switchRole":
+                    return await DashboardService.SwitchRoleAsync(
+                        RequireString(args, "iconName"),
+                        GetInt(args, "direction") ?? 1).ConfigureAwait(false);
+
+                case "dashboard.setExpanded":
+                    return DashboardService.SetExpanded(
+                        RequireString(args, "iconName"),
+                        GetBool(args, "expanded") ?? false);
+
+                case "dashboard.setVisible":
+                    return DashboardService.SetVisible(
+                        RequireString(args, "iconName"),
+                        GetBool(args, "visible") ?? true);
+
                 default:
                     throw new NotSupportedException($"Unknown RPC method: {method}");
             }
@@ -445,6 +605,12 @@ namespace TalosLauncher.Host.Bridge
 
         private void OnPayloadProgress(PayloadProgressEvent progress) =>
             PushEvent("payload:progress", progress);
+
+        private void OnSignProgress(SignProgressEvent progress) =>
+            PushEvent("sign:progress", progress);
+
+        private void OnDashboardUpdated(GameDashboardDto dashboard) =>
+            PushEvent("dashboard:updated", dashboard);
 
         private void OnToastRequested(string kind, string message) =>
             PushEvent("app:toast", new { kind, message });
@@ -536,6 +702,8 @@ namespace TalosLauncher.Host.Bridge
             GameLifecycleService.PostLaunchWindowActionRequested -= OnPostLaunchWindowAction;
             GameLifecycleService.RestoreWindowRequested -= OnRestoreWindowRequested;
             ServerPayloadService.ProgressChanged -= OnPayloadProgress;
+            SignService.SignProgress -= OnSignProgress;
+            DashboardService.DashboardUpdated -= OnDashboardUpdated;
             GameStatusService.StopMonitor();
         }
     }

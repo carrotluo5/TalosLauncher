@@ -1,4 +1,4 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("TalosLauncher.Host")]
+[assembly: InternalsVisibleTo("TalosLauncher")]
 [assembly: InternalsVisibleTo("TalosLauncher.Core.Tests")]

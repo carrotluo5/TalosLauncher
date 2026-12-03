@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Plus } from 'lucide-react';
-import { GameInfoHud } from './components/GameInfoHud';
+import { isWebView2, rpc } from './bridge/client';
 import { GameSidebar } from './components/GameSidebar';
 import { HeroBackdrop } from './components/HeroBackdrop';
 import { LaunchCommandBar } from './components/LaunchCommandBar';
@@ -14,6 +14,7 @@ import { AddGameModal } from './components/modals/AddGameModal';
 import { GameSettingsModal } from './components/modals/GameSettingsModal';
 import { GlobalSettingsModal } from './components/modals/GlobalSettingsModal';
 import { MigrationBannerModal } from './components/modals/MigrationBannerModal';
+import { SignHubModal } from './components/modals/SignHubModal';
 import { useLauncherStore } from './store/useLauncherStore';
 
 export default function App() {
@@ -28,77 +29,82 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
-  return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0A0C10] text-zinc-100">
-      <TitleBar />
+  // Trigger WPF OuterGlassDimmer fade synchronously with Framer Motion ModalShell enter/exit
+  useLayoutEffect(() => {
+    if (!isWebView2()) return;
+    void rpc('window.setOverlayMode', { active: Boolean(modal) });
+  }, [modal]);
 
-      <div className="relative flex min-h-0 flex-1">
-        <GameSidebar />
+  const nativeHost = isWebView2();
 
-        {/* Main Hero Stage */}
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          <HeroBackdrop />
+  const shellContent = (
+    <>
+      <GameSidebar />
 
-          {!booted ? (
-            <div className="relative z-10 flex flex-1 items-center justify-center">
-              <div className="flex flex-col items-center gap-3 text-xs tracking-widest text-zinc-400">
-                <div
-                  className="h-6 w-6 animate-spin rounded-full border-2 border-white/15"
-                  style={{ borderTopColor: 'var(--accent)' }}
-                />
-                <span>INITIALIZING TALOS LAUNCHER...</span>
-              </div>
+      {/* Right Main Hero Stage Island (R_inner = 16px concentric match, borderless) */}
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] shadow-[0_4px_20px_rgba(0,0,0,0.16)]">
+        <HeroBackdrop variant="stage" />
+
+        <TitleBar />
+
+        {!booted ? (
+          <div className="relative z-10 flex flex-1 items-center justify-center">
+            <div className="hg-glass flex flex-col items-center gap-3 rounded-[14px] px-6 py-5 text-xs tracking-widest text-zinc-200">
+              <div
+                className="h-6 w-6 animate-spin rounded-full border-2 border-white/20"
+                style={{ borderTopColor: 'var(--accent)' }}
+              />
+              <span>INITIALIZING TALOS LAUNCHER...</span>
             </div>
-          ) : bootError ? (
-            <div className="relative z-10 flex flex-1 items-center justify-center p-8">
-              <div className="max-w-lg rounded-2xl border border-red-500/40 bg-[#120D12]/90 p-6 text-sm text-red-200 shadow-2xl">
-                <div className="font-bold text-red-300">启动器初始化失败</div>
-                <p className="mt-2 font-mono-tech text-xs text-red-200/80">
-                  {bootError}
-                </p>
-              </div>
-            </div>
-          ) : games.length === 0 ? (
-            <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-              <h2 className="text-xl font-bold text-white">尚未添加游戏渠道</h2>
-              <p className="max-w-md text-xs text-zinc-400">
-                你可以从左侧栏或下方按钮添加明日方舟 / 终末地各渠道，或从顶部「导入 Xel 数据」迁移原有配置。
+          </div>
+        ) : bootError ? (
+          <div className="relative z-10 flex flex-1 items-center justify-center p-8">
+            <div className="max-w-lg rounded-[14px] bg-[#1D1E24]/95 p-6 text-sm text-red-200 shadow-2xl backdrop-blur-xl">
+              <div className="font-bold text-red-300">启动器初始化失败</div>
+              <p className="mt-2 font-mono-tech text-xs text-red-200/80">
+                {bootError}
               </p>
-              <button
-                type="button"
-                onClick={() => openModal('addGame')}
-                className="chamfer-btn flex items-center gap-2 px-6 py-3 text-sm font-bold"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                <Plus className="h-4 w-4" />
-                <span>添加游戏渠道</span>
-              </button>
             </div>
-          ) : (
-            <div className="relative z-10 flex min-h-0 flex-1 flex-col justify-between p-6">
-              {/* Top Row: Left Game HUD + Right Floating Tool Rail */}
-              <div className="flex items-start justify-between gap-4">
-                <GameInfoHud />
-                <QuickToolRail />
-              </div>
+          </div>
+        ) : games.length === 0 ? (
+          <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+            <h2 className="hg-text-shadow text-2xl font-bold text-white">尚未添加游戏渠道</h2>
+            <p className="hg-text-shadow max-w-md text-xs text-zinc-200">
+              你可以从左侧栏或下方按钮添加明日方舟 / 终末地各渠道，或从顶部「导入 Xel 数据」迁移原有配置。
+            </p>
+            <button
+              type="button"
+              onClick={() => openModal('addGame')}
+              className="flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold shadow-xl transition hover:brightness-105"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              <span>添加游戏渠道</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <QuickToolRail />
 
-              {/* Bottom Row: Left Notice Carousel + Right Primary Launch Bar */}
-              <div className="mt-auto flex items-end justify-between gap-6 pt-4">
-                <div className="min-w-0">
-                  <NoticePanel />
-                </div>
-                <div className="shrink-0">
-                  <LaunchCommandBar />
-                </div>
+            <div className="pointer-events-none absolute inset-x-5 bottom-5 z-20 flex items-end justify-between">
+              <div className="pointer-events-auto">
+                <NoticePanel />
+              </div>
+              <div className="pointer-events-auto">
+                <LaunchCommandBar />
               </div>
             </div>
-          )}
-        </main>
-      </div>
+          </>
+        )}
+      </main>
+    </>
+  );
 
+  const overlays = (
+    <>
       <ToastStack />
 
       <AnimatePresence>
@@ -111,7 +117,45 @@ export default function App() {
         {modal === 'migrationPrompt' && (
           <MigrationBannerModal key="migrationPrompt" />
         )}
+        {modal === 'signHub' && <SignHubModal key="signHub" />}
       </AnimatePresence>
+    </>
+  );
+
+  if (nativeHost) {
+    /* Outer shadow & colorless glass bezel (+ synchronized OuterGlassDimmer) are rendered natively by WPF */
+    return (
+      <div className="relative flex h-screen w-screen gap-[10px] overflow-hidden p-[12px] text-zinc-100">
+        {shellContent}
+        {overlays}
+      </div>
+    );
+  }
+
+  return (
+    /* Browser preview: outer 12px shadow margin + bright desktop wallpaper proxy + colorless clear glass */
+    <div className="relative h-screen w-screen overflow-hidden p-3 text-zinc-100">
+      <div
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          background:
+            'radial-gradient(circle at 20% 20%, rgba(162, 186, 224, 0.72), transparent 55%), radial-gradient(circle at 82% 76%, rgba(196, 178, 222, 0.7), transparent 55%), linear-gradient(135deg, #c7d4e6 0%, #dcd4e4 52%, #e6dfd5 100%)',
+        }}
+      />
+
+      <div
+        data-testid="outer-glass-shell"
+        className="relative z-10 flex h-full w-full gap-[10px] overflow-hidden rounded-[28px] p-[12px]"
+        style={{
+          backgroundColor: 'rgba(210, 214, 220, 0.38)',
+          backdropFilter: 'blur(22px) saturate(140%)',
+          boxShadow:
+            '0 10px 30px rgba(0, 0, 0, 0.16), inset 0 0 0 1px rgba(230, 234, 240, 0.56)',
+        }}
+      >
+        {shellContent}
+        {overlays}
+      </div>
     </div>
   );
 }

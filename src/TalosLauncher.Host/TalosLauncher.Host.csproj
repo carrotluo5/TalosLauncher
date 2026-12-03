@@ -6,16 +6,38 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
+    <OutputPath Condition="'$(TalosPackagingOutputPath)' == ''">D:\Talos\</OutputPath>
+    <OutputPath Condition="'$(TalosPackagingOutputPath)' != ''">$(TalosPackagingOutputPath)</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
-    <AssemblyName>TalosLauncher.Host</AssemblyName>
+    <AssemblyName>TalosLauncher</AssemblyName>
     <RootNamespace>TalosLauncher.Host</RootNamespace>
     <StartupObject>TalosLauncher.Host.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\TalosLauncher.Core\Upstream\Resources\Icon\icon.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\talos.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TalosReleaseBuild)' == 'true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+
+  <Target Name="CleanStaleTalosAssets" BeforeTargets="BeforeBuild" Condition="'$(TalosPackagingOutputPath)' == ''">
+    <ItemGroup>
+      <_StaleWwwAssets Include="D:\Talos\wwwroot\assets\*" />
+      <_LegacyHostFiles Include="D:\Talos\TalosLauncher.Host.*" />
+    </ItemGroup>
+    <Delete Files="@(_StaleWwwAssets)" Condition="Exists('D:\Talos\wwwroot\assets')" />
+    <Delete Files="@(_LegacyHostFiles)" Condition="Exists('D:\Talos')" />
+  </Target>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="GitHubRepository" Value="$(GitHubRepository)" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
@@ -33,6 +55,11 @@
     </Content>
     <Content Include="..\TalosLauncher.Core\Upstream\Resources\Icon\**\*">
       <Link>Resources\Icon\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="Assets\talos.ico">
+      <Link>Resources\Icon\talos.ico</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>

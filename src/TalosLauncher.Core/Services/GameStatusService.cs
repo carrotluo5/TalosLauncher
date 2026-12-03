@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Hi3Helper.Plugin.Core.Management;
@@ -16,17 +17,22 @@ namespace TalosLauncher.Core.Services
     {
         private static readonly ConcurrentDictionary<string, GameStatusDto> StatusCache =
             new(StringComparer.OrdinalIgnoreCase);
+        private static readonly object StatusPublishLock = new();
+        private static readonly ConditionalWeakTable<ActiveGameUpdate, UpdateOverlay> UpdateOverlays = new();
+
+        private sealed record UpdateOverlay(double Percent, long Downloaded, long Total, double Speed, string Stage);
 
         private static CancellationTokenSource _monitorCts;
         private static Func<string> _selectedIconProvider;
 
         public static event Action<GameStatusDto> StatusChanged;
 
-        public static GameStatusDto GetCachedStatus(string iconName)
+        public static GameStatusDto GetCachedStatus(string iconName) => GetCachedStatus(iconName, ConfigHelper.Load());
+
+        private static GameStatusDto GetCachedStatus(string iconName, AppConfig cfg)
         {
             var channel = GameChannelCatalog.Get(iconName);
             var canonical = channel?.IconName ?? iconName;
-            var cfg = ConfigHelper.Load();
             var entry = cfg.Games.Find(g => string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase));
             var path = entry?.RootPath ?? "";
             var isEndfield = (channel?.Family ?? GameFamily.Endfield) == GameFamily.Endfield;
@@ -53,27 +59,28 @@ namespace TalosLauncher.Core.Services
                 }
             }
 
-            if (StatusCache.TryGetValue(canonical, out var cachedDto))
+            if (StatusCache.TryGetValue(canonical, out var cachedDto) &&
+                (string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(cachedDto.InstallPath) ||
+                 SharedRootManager.PathsEqual(path, cachedDto.InstallPath)))
             {
                 var updated = CloneWithLiveRuntime(cachedDto, path, isRunning, playtimeText, shared);
-                StatusCache[canonical] = updated;
+                updated.PreloadCompleted = updated.HasPreload &&
+                    IsPreloadCompletedForPath(cfg.GameStatusCache.Values, path, updated.PreloadVersion);
                 return updated;
             }
 
             cfg.GameStatusCache.TryGetValue(canonical, out var persisted);
+            if (persisted != null && !SharedRootManager.PathsEqual(persisted.InstallPath, path))
+                persisted = null;
             var exeName = isEndfield ? "Endfield.exe" : "Arknights.exe";
             var exeExists = !string.IsNullOrWhiteSpace(path) && File.Exists(Path.Combine(path, exeName));
 
             string state;
             if (isRunning) state = "running";
-            else if (!string.IsNullOrWhiteSpace(path) && GameRepairManager.IsRepairing(path)) state = "repairing";
             else if (shared?.Mode == SharedRootMode.Conflict) state = "conflict";
-            else if (!string.IsNullOrWhiteSpace(path) && GameUpdateManager.Find(path) is { } activeUpd)
-                state = activeUpd.IsCancellationRequested ? "paused" : "downloading";
-            else if (!string.IsNullOrWhiteSpace(path) && GameUpdateManager.IsPaused(path)) state = "paused";
             else if (channel?.SupportsGameManagement != true)
                 state = exeExists ? "ready" : "unknown";
-            else if (persisted != null && SharedRootManager.PathsEqual(persisted.InstallPath, path))
+            else if (persisted != null)
             {
                 state = !persisted.IsInstalled ? "notInstalled"
                     : persisted.HasUpdate ? "hasUpdate"
@@ -91,7 +98,8 @@ namespace TalosLauncher.Core.Services
                 IsInstalled = persisted?.IsInstalled ?? exeExists,
                 HasUpdate = persisted?.HasUpdate ?? false,
                 HasPreload = persisted?.HasPreload ?? false,
-                PreloadCompleted = persisted?.PreloadCompleted ?? false,
+                PreloadCompleted = persisted?.HasPreload == true &&
+                    IsPreloadCompletedForPath(cfg.GameStatusCache.Values, path, persisted.PreloadVersion),
                 IsRunning = isRunning,
                 LocalVersion = persisted?.LocalVersion ?? entry?.LocalVersion ?? "",
                 RemoteVersion = persisted?.RemoteVersion ?? "",
@@ -104,7 +112,7 @@ namespace TalosLauncher.Core.Services
                 PlaytimeText = playtimeText
             };
 
-            StatusCache[canonical] = dto;
+            ApplyLiveOperationState(dto);
             return dto;
         }
 
@@ -122,8 +130,7 @@ namespace TalosLauncher.Core.Services
             if (string.IsNullOrWhiteSpace(path))
             {
                 var emptyDto = GetCachedStatus(canonical);
-                Publish(emptyDto);
-                return emptyDto;
+                return Publish(emptyDto);
             }
 
             bool isRunning = await Task.Run(() =>
@@ -161,40 +168,19 @@ namespace TalosLauncher.Core.Services
                     SharedChannels = shared?.ConfiguredChannels?.Select(c => c.Channel).ToList() ?? new List<string>(),
                     PlaytimeText = playtimeText
                 };
-                Publish(dto);
-                return dto;
+                return Publish(dto);
             }
 
-            if (GameRepairManager.IsRepairing(path))
+            if (GameRepairManager.IsRepairing(path) || GameUpdateManager.GetState(path, out var paused) != null || paused)
             {
-                var repairingDto = GetCachedStatus(canonical);
-                repairingDto.State = "repairing";
-                repairingDto.IsRunning = isRunning;
-                Publish(repairingDto);
-                return repairingDto;
-            }
-
-            if (GameUpdateManager.Find(path) is { } activeUpdate)
-            {
-                var dlDto = GetCachedStatus(canonical);
-                dlDto.State = activeUpdate.IsCancellationRequested ? "paused" : "downloading";
-                dlDto.CanPause = activeUpdate.CanPause;
-                dlDto.IsRunning = isRunning;
-                Publish(dlDto);
-                return dlDto;
-            }
-
-            if (GameUpdateManager.IsPaused(path))
-            {
-                var pausedDto = GetCachedStatus(canonical);
-                pausedDto.State = "paused";
-                pausedDto.IsRunning = isRunning;
-                Publish(pausedDto);
-                return pausedDto;
+                var operationDto = GetCachedStatus(canonical);
+                operationDto.IsRunning = isRunning;
+                return Publish(operationDto);
             }
 
             try
             {
+                var updateGeneration = GameUpdateManager.GetGeneration(path);
                 var operationTarget = await Task.Run(() =>
                     SharedRootManager.ResolveMaintenanceTarget(canonical, path, allowUninstalledTarget: true), ct)
                     .ConfigureAwait(false);
@@ -206,22 +192,26 @@ namespace TalosLauncher.Core.Services
                     return await svc.CheckStatusAsync(path, ct).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false);
 
-                if (status == null)
+                if (status == null || updateGeneration != GameUpdateManager.GetGeneration(path) || GameUpdateManager.Find(path) != null)
                 {
                     var fallback = GetCachedStatus(canonical);
-                    Publish(fallback);
-                    return fallback;
+                    return Publish(fallback);
                 }
 
                 var hasUpdate = status.HasUpdate;
                 var hasPreload = status.IsInstalled && !hasUpdate && status.HasPreload;
                 var preloadVersion = status.PreloadVersion ?? "";
-                var latestCfg = ConfigHelper.Load();
-                var preloadCompleted = hasPreload &&
-                    IsPreloadCompletedForPath(latestCfg.GameStatusCache.Values, path, preloadVersion);
+                var preloadCompleted = false;
 
                 await Task.Run(() => ConfigHelper.Update(cfgToUpdate =>
                 {
+                    var entryToUpdate = cfgToUpdate.Games.Find(g =>
+                        string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase));
+                    if (entryToUpdate == null || !SharedRootManager.PathsEqual(entryToUpdate.RootPath, path) ||
+                        updateGeneration != GameUpdateManager.GetGeneration(path)) return;
+
+                    preloadCompleted = hasPreload &&
+                        IsPreloadCompletedForPath(cfgToUpdate.GameStatusCache.Values, path, preloadVersion);
                     cfgToUpdate.GameStatusCache[canonical] = new CachedGameStatus
                     {
                         IsInstalled = status.IsInstalled,
@@ -233,9 +223,7 @@ namespace TalosLauncher.Core.Services
                         PreloadVersion = preloadVersion,
                         InstallPath = path
                     };
-                    var entryToUpdate = cfgToUpdate.Games.Find(g =>
-                        string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase));
-                    if (entryToUpdate != null && !string.IsNullOrEmpty(status.LocalVersion))
+                    if (!string.IsNullOrEmpty(status.LocalVersion))
                         entryToUpdate.LocalVersion = status.LocalVersion;
                 }), ct).ConfigureAwait(false);
 
@@ -266,8 +254,7 @@ namespace TalosLauncher.Core.Services
                     PlaytimeText = playtimeText
                 };
 
-                Publish(dto);
-                return dto;
+                return Publish(dto, updateGeneration: updateGeneration);
             }
             catch (OperationCanceledException)
             {
@@ -278,8 +265,7 @@ namespace TalosLauncher.Core.Services
                 LogHelper.LogError(ex, $"GameStatusService.RefreshStatusAsync({canonical})");
                 var fallback = GetCachedStatus(canonical);
                 fallback.ErrorMessage = ex.Message;
-                Publish(fallback);
-                return fallback;
+                return Publish(fallback);
             }
         }
 
@@ -316,8 +302,41 @@ namespace TalosLauncher.Core.Services
             current.SpeedBytesPerSec = speedBytesPerSec;
             current.OperationStage = operationStage ?? "";
             current.CanPause = canPause;
-            Publish(current);
+            Publish(current, operationOverlay: true);
         }
+
+        internal static void PublishUpdateProgress(
+            ActiveGameUpdate update, double percent, long downloaded, long total, double speed, string stage,
+            GameUpdateProgress sample = null)
+        {
+            lock (StatusPublishLock)
+            {
+                if (!ReferenceEquals(GameUpdateManager.Find(update.InstallPath), update)) return;
+                if (sample != null && !ReferenceEquals(update.LastProgress, sample)) return;
+                UpdateOverlays.AddOrUpdate(update, new UpdateOverlay(percent, downloaded, total, speed, stage));
+                var cfg = ConfigHelper.Load();
+                foreach (var iconName in GetConfiguredChannelsAtPath(cfg, update.InstallPath))
+                    Publish(GetCachedStatus(iconName, cfg), operationOverlay: true);
+            }
+        }
+
+        internal static void PublishPathStatuses(string path)
+        {
+            lock (StatusPublishLock)
+            {
+                var cfg = ConfigHelper.Load();
+                foreach (var iconName in GetConfiguredChannelsAtPath(cfg, path))
+                    Publish(GetCachedStatus(iconName, cfg), operationOverlay: true);
+            }
+        }
+
+        internal static Task RefreshPathStatusesAsync(string path) =>
+            Task.WhenAll(GetConfiguredChannelsAtPath(ConfigHelper.Load(), path).Select(iconName => RefreshStatusAsync(iconName)));
+
+        private static IEnumerable<string> GetConfiguredChannelsAtPath(AppConfig cfg, string path) => cfg.Games
+            .Where(entry => entry != null && SharedRootManager.PathsEqual(entry.RootPath, path))
+            .Select(entry => entry.IconName)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
         internal static string GetExpectedGameLaunchDirectory(string iconName, string rootPath, AppConfig cfg)
         {
@@ -441,18 +460,53 @@ namespace TalosLauncher.Core.Services
             else if (next.State == "running")
                 next.State = next.HasUpdate ? "hasUpdate" : (next.IsInstalled ? "ready" : "unknown");
 
-            if (!string.IsNullOrWhiteSpace(path))
+            ApplyLiveOperationState(next);
+            return next;
+        }
+
+        private static void ApplyLiveOperationState(GameStatusDto dto)
+        {
+            var path = dto.InstallPath;
+            var update = GameUpdateManager.GetState(path, out var paused);
+            dto.CanPause = false;
+            if (!string.IsNullOrWhiteSpace(path) && GameRepairManager.IsRepairing(path))
             {
-                if (GameRepairManager.IsRepairing(path)) next.State = "repairing";
-                else if (GameUpdateManager.Find(path) is { } upd)
+                dto.State = "repairing";
+                return;
+            }
+            if (update != null)
+            {
+                dto.State = update.IsCancellationRequested ? "pausing" : "downloading";
+                dto.CanPause = update.CanPause;
+                UpdateOverlays.TryGetValue(update, out var overlay);
+                dto.ProgressPercent = overlay?.Percent ?? 0;
+                dto.DownloadedBytes = overlay?.Downloaded ?? 0;
+                dto.TotalBytes = overlay?.Total ?? 0;
+                dto.SpeedBytesPerSec = overlay?.Speed ?? 0;
+                dto.OperationStage = overlay?.Stage ?? "";
+                if (update.IsCancellationRequested)
                 {
-                    next.State = upd.IsCancellationRequested ? "paused" : "downloading";
-                    next.CanPause = upd.CanPause;
+                    dto.OperationStage = "正在暂停下载...";
+                    dto.SpeedBytesPerSec = 0;
                 }
-                else if (GameUpdateManager.IsPaused(path)) next.State = "paused";
+                return;
             }
 
-            return next;
+            if (paused)
+                dto.State = "paused";
+            else if (dto.State is "downloading" or "pausing" or "paused" or "repairing")
+            {
+                dto.State = dto.IsRunning ? "running"
+                    : dto.SharedRootMode == "Conflict" ? "conflict"
+                    : dto.HasUpdate ? "hasUpdate"
+                    : dto.IsInstalled ? "ready"
+                    : string.IsNullOrWhiteSpace(path) ? "unknown" : "notInstalled";
+            }
+            dto.ProgressPercent = 0;
+            dto.DownloadedBytes = 0;
+            dto.TotalBytes = 0;
+            dto.SpeedBytesPerSec = 0;
+            dto.OperationStage = "";
         }
 
         private static bool IsPreloadCompletedForPath(
@@ -470,11 +524,35 @@ namespace TalosLauncher.Core.Services
                 string.Equals(item.PreloadVersion ?? "", preloadVersion, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static void Publish(GameStatusDto dto)
+        private static GameStatusDto Publish(GameStatusDto dto, bool operationOverlay = false, long? updateGeneration = null)
         {
-            if (dto == null) return;
-            StatusCache[dto.IconName] = dto;
-            StatusChanged?.Invoke(dto);
+            lock (StatusPublishLock)
+            {
+                if (!operationOverlay)
+                {
+                    var cfg = ConfigHelper.Load();
+                    var configuredPath = cfg.Games.Find(entry =>
+                        string.Equals(entry.IconName, dto.IconName, StringComparison.OrdinalIgnoreCase))?.RootPath ?? "";
+                    if ((!string.IsNullOrWhiteSpace(configuredPath) || !string.IsNullOrWhiteSpace(dto.InstallPath)) &&
+                        !SharedRootManager.PathsEqual(configuredPath, dto.InstallPath))
+                    {
+                        dto = GetCachedStatus(dto.IconName, cfg);
+                    }
+                    if ((updateGeneration.HasValue && updateGeneration != GameUpdateManager.GetGeneration(dto.InstallPath)) ||
+                        GameUpdateManager.Find(dto.InstallPath) != null ||
+                        (!string.IsNullOrWhiteSpace(dto.InstallPath) && GameRepairManager.IsRepairing(dto.InstallPath)))
+                    {
+                        // A refresh that started before an operation must not replace its progress.
+                        dto = GetCachedStatus(dto.IconName, cfg);
+                    }
+                    dto.PreloadCompleted = dto.HasPreload &&
+                        IsPreloadCompletedForPath(cfg.GameStatusCache.Values, dto.InstallPath, dto.PreloadVersion);
+                }
+                ApplyLiveOperationState(dto);
+                StatusCache[dto.IconName] = dto;
+                StatusChanged?.Invoke(dto);
+                return dto;
+            }
         }
     }
 }

@@ -3,22 +3,52 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="TalosLauncher"
-        Width="1280"
-        Height="760"
-        MinWidth="1024"
-        MinHeight="640"
+        Width="1304"
+        Height="764"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
-        ResizeMode="CanResize"
-        Background="#0A0C10">
-    <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="0"
-                      ResizeBorderThickness="6"
-                      GlassFrameThickness="1"
-                      CornerRadius="8" />
-    </WindowChrome.WindowChrome>
-    <Grid x:Name="RootGrid" Background="#0A0C10">
-        <wv2:WebView2 x:Name="WebView"
-                      DefaultBackgroundColor="#FF0A0C10" />
+        AllowsTransparency="True"
+        ResizeMode="CanMinimize"
+        Background="Transparent">
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <!-- Soft outer drop shadow cast by the perimeter without tinting the colorless glass interior -->
+        <Border Margin="12"
+                CornerRadius="28"
+                BorderThickness="1"
+                BorderBrush="#66FFFFFF"
+                Background="Transparent"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect Color="#000000"
+                                  BlurRadius="18"
+                                  ShadowDepth="4"
+                                  Direction="270"
+                                  Opacity="0.24" />
+            </Border.Effect>
+        </Border>
+
+        <!-- Frosted silver-gray translucent glass shell behind both islands (R_outer = 28px) -->
+        <Border x:Name="OuterGlassShell"
+                Margin="12"
+                CornerRadius="28"
+                Background="#5CD2D6DC"
+                BorderBrush="#88E6EAF0"
+                BorderThickness="1"
+                MouseLeftButtonDown="OuterGlassShell_MouseLeftButtonDown" />
+
+        <!-- Synchronized native modal dimmer for the 12px glass bezel & 10px divider -->
+        <Border x:Name="OuterGlassDimmer"
+                Margin="12"
+                CornerRadius="28"
+                Background="#73000000"
+                Opacity="0"
+                IsHitTestVisible="False" />
+
+        <!-- WebView2 permanently clipped to the two 16px islands so Runtime 158 never exposes black backing in the outer rim -->
+        <wv2:WebView2CompositionControl x:Name="WebView"
+                                        Margin="12"
+                                        Width="1280"
+                                        Height="740"
+                                        DefaultBackgroundColor="#00000000" />
     </Grid>
 </Window>

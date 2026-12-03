@@ -1,7 +1,11 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLauncherStore } from '../store/useLauncherStore';
 
-export function HeroBackdrop() {
+interface HeroBackdropProps {
+  variant?: 'stage' | 'acrylic';
+}
+
+export function HeroBackdrop({ variant = 'stage' }: HeroBackdropProps) {
   const games = useLauncherStore((s) => s.games);
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
   const media = useLauncherStore((s) => s.media);
@@ -12,17 +16,41 @@ export function HeroBackdrop() {
   const coverUrl =
     activeMedia?.coverUrl || activeGame?.fallbackCoverUrl || '';
   const showVideo =
-    Boolean(activeMedia?.isVideoEnabled) && Boolean(activeMedia?.customVideoUrl);
+    variant === 'stage' &&
+    Boolean(activeMedia?.isVideoEnabled) &&
+    Boolean(activeMedia?.customVideoUrl);
+
+  if (variant === 'acrylic') {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#18171a]">
+        <AnimatePresence mode="sync">
+          {coverUrl && (
+            <motion.img
+              key={`acrylic_${coverUrl}`}
+              src={coverUrl}
+              alt=""
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.45, ease: 'easeOut' }}
+              className="absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl saturate-125 brightness-95"
+            />
+          )}
+        </AnimatePresence>
+        <div className="absolute inset-0 bg-white/[0.10] backdrop-blur-2xl" />
+      </div>
+    );
+  }
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0A0C10]">
+    <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#1C1D22]">
       <AnimatePresence mode="sync">
         {coverUrl && (
           <motion.img
             key={coverUrl}
             src={coverUrl}
             alt={activeGame?.displayName ?? 'Game Cover'}
-            initial={{ opacity: 0, scale: 1.02 }}
+            initial={{ opacity: 0, scale: 1.015 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.45, ease: 'easeOut' }}
@@ -43,24 +71,9 @@ export function HeroBackdrop() {
         />
       )}
 
-      {/* Subtle tactical grid texture */}
-      <div className="tactical-grid absolute inset-0 opacity-50" />
-
-      {/* Directional vignette for guaranteed text & HUD readability */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            'linear-gradient(180deg, rgba(8,10,14,0.68) 0%, rgba(8,10,14,0.12) 22%, rgba(8,10,14,0.12) 58%, rgba(8,10,14,0.88) 100%)',
-        }}
-      />
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            'linear-gradient(90deg, rgba(8,10,14,0.72) 0%, rgba(8,10,14,0.18) 38%, rgba(8,10,14,0.10) 70%, rgba(8,10,14,0.52) 100%)',
-        }}
-      />
+      {/* Minimal top/bottom edge scrims only so cover artwork remains bright */}
+      <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#18171a]/38 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#18171a]/36 to-transparent" />
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   ScrollText,
   Settings,
+  ShieldAlert,
   XCircle,
 } from 'lucide-react';
 import { rpc } from '../../bridge/client';
@@ -20,6 +21,7 @@ import {
   type GlobalSettingsTab,
 } from '../../store/useLauncherStore';
 import { formatBytes } from '../../utils/format';
+import { AppUpdatePanel } from '../AppUpdatePanel';
 import { ModalShell } from './ModalShell';
 
 const TABS: { id: GlobalSettingsTab; label: string; icon: typeof Settings }[] = [
@@ -33,6 +35,7 @@ const TABS: { id: GlobalSettingsTab; label: string; icon: typeof Settings }[] = 
 
 export function GlobalSettingsModal() {
   const settings = useLauncherStore((s) => s.settings);
+  const windowState = useLauncherStore((s) => s.windowState);
   const tab = useLauncherStore((s) => s.globalSettingsTab);
   const openModal = useLauncherStore((s) => s.openModal);
   const closeModal = useLauncherStore((s) => s.closeModal);
@@ -212,7 +215,7 @@ export function GlobalSettingsModal() {
               )}
               {renderToggle(
                 '启动时自动请求管理员权限 (UAC)',
-                '创建 NTFS 硬链接或操作受系统保护磁盘目录时建议开启（下次启动生效）。',
+                '默认开启（对齐 XelLauncher）。终末地官方父进程桥接、游玩时长统计与 NTFS 硬链接运行时均需管理员权限（下次启动生效）。',
                 settings.requireAdminOnStartup,
                 (v) => void updateSettings({ requireAdminOnStartup: v }),
               )}
@@ -240,6 +243,16 @@ export function GlobalSettingsModal() {
                   <FolderOpen className="h-3.5 w-3.5" />
                   <span>打开切服资源目录 (load/)</span>
                 </button>
+                {!windowState.isElevated && (
+                  <button
+                    type="button"
+                    onClick={() => void rpc('window.relaunchAsAdmin')}
+                    className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/12 px-3 py-2 text-xs text-amber-200 hover:bg-amber-400/22"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    <span>立即以管理员身份重启</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -480,20 +493,20 @@ export function GlobalSettingsModal() {
                     {
                       id: 'game' as const,
                       label: '跟随当前游戏',
-                      desc: '终末地黄 / 方舟冷蓝',
-                      swatch: 'linear-gradient(135deg,#FFE600,#38BDF8)',
+                      desc: '终末地黄 / 方舟青蓝',
+                      swatch: 'linear-gradient(135deg,#FDFC00,#22BBFF)',
                     },
                     {
                       id: 'endfield' as const,
                       label: '终末地工业黄',
-                      desc: '#FFE600 高对比工业风',
-                      swatch: '#FFE600',
+                      desc: '#FDFC00 官方工业亮黄',
+                      swatch: '#FDFC00',
                     },
                     {
                       id: 'arknights' as const,
-                      label: '罗德岛冷蓝',
-                      desc: '#38BDF8 战术青蓝',
-                      swatch: '#38BDF8',
+                      label: '罗德岛晴空蓝',
+                      desc: '#22BBFF 官方战术天蓝',
+                      swatch: '#22BBFF',
                     },
                   ].map((opt) => {
                     const active = settings.accentMode === opt.id;
@@ -525,6 +538,13 @@ export function GlobalSettingsModal() {
                   })}
                 </div>
               </div>
+
+              {renderToggle(
+                '显示游戏数据面板',
+                '在主界面右上方显示游玩时长、实时理智、日常及周常进度卡片',
+                settings.showGameData,
+                (v) => void updateSettings({ showGameData: v }),
+              )}
 
               {renderToggle(
                 '启用自定义动态视频背景',
@@ -600,6 +620,8 @@ export function GlobalSettingsModal() {
                   基于 .NET 10 + WPF WebView2 + React / Tailwind CSS 构建的鹰角多服现代启动器，原生支持 Per-Monitor V2 与 4K 高分屏无裁切显示。
                 </p>
               </div>
+
+              <AppUpdatePanel />
 
               <div className="rounded-xl border border-white/10 bg-white/[0.025] p-4 flex flex-col gap-2">
                 <div className="font-semibold text-white">开源协议与致谢</div>

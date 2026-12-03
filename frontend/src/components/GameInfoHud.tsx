@@ -1,5 +1,18 @@
-import { Clock, HardDrive, Link2, AlertTriangle, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, HardDrive, Link2, RefreshCw } from 'lucide-react';
 import { useLauncherStore } from '../store/useLauncherStore';
+
+const CHANNEL_LABEL_MAP: Record<string, string> = {
+  Official: '官服',
+  Bilibili: 'B服',
+  Global: '国际服',
+  GooglePlay: 'Play',
+  Steam: 'Steam',
+};
+
+function formatChannelBadge(channel: string, channelLabel: string): string {
+  return CHANNEL_LABEL_MAP[channel] ?? CHANNEL_LABEL_MAP[channelLabel] ?? channelLabel ?? channel;
+}
 
 export function GameInfoHud() {
   const games = useLauncherStore((s) => s.games);
@@ -7,7 +20,11 @@ export function GameInfoHud() {
   const statuses = useLauncherStore((s) => s.statuses);
   const settings = useLauncherStore((s) => s.settings);
   const refreshStatus = useLauncherStore((s) => s.refreshStatus);
+  const refreshMedia = useLauncherStore((s) => s.refreshMedia);
+  const pushToast = useLauncherStore((s) => s.pushToast);
   const openModal = useLauncherStore((s) => s.openModal);
+
+  const [refreshing, setRefreshing] = useState(false);
 
   const game = games.find((g) => g.iconName === selectedIconName);
   if (!game) return null;
@@ -17,99 +34,95 @@ export function GameInfoHud() {
   const remoteVer = status?.remoteVersion;
   const isShared = status?.isSharedRoot;
   const isConflict = status?.state === 'conflict' || status?.sharedRootMode === 'Conflict';
-  const playtime = status?.playtimeText || game.playtimeText;
+  const badgeLabel = formatChannelBadge(game.channel, game.channelLabel);
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        refreshStatus(game.iconName),
+        refreshMedia(game.iconName, true),
+        new Promise((r) => setTimeout(r, 420)),
+      ]);
+      pushToast('info', '已刷新当前区服状态与最新资讯');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '刷新失败');
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
-    <div className="relative z-10 flex flex-col gap-2.5 max-w-[min(640px,54vw)]">
-      {/* Title + target channel badge */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span
-          className="px-2 py-0.5 font-mono-tech text-[11px] font-bold uppercase tracking-wider shadow"
-          style={{
-            backgroundColor: 'var(--accent)',
-            color: 'var(--accent-fg)',
-            clipPath: 'polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%)',
-          }}
-        >
-          {game.channelLabel || game.channel}
+    <div className="hg-glass relative z-10 flex h-9 items-center gap-2 rounded-full px-3 text-xs text-zinc-100">
+      <span
+        className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide shadow"
+        style={{
+          backgroundColor: 'var(--accent)',
+          color: 'var(--accent-fg)',
+        }}
+      >
+        {badgeLabel}
+      </span>
+
+      <span className="max-w-[220px] truncate font-semibold text-white">
+        {game.displayName}
+      </span>
+
+      {localVer ? (
+        <span className="font-mono-tech text-[11px] text-zinc-200">
+          v{localVer}
+          {status?.hasUpdate && remoteVer ? (
+            <span className="ml-1 font-bold" style={{ color: 'var(--accent)' }}>
+              → v{remoteVer}
+            </span>
+          ) : null}
         </span>
-        <h1 className="text-2xl font-bold tracking-wide text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
-          {game.displayName}
-        </h1>
-      </div>
-
-      {/* Telemetry pills */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        {localVer ? (
-          <div className="flex items-center gap-1.5 rounded border border-white/15 bg-[#0B0E15]/75 px-2.5 py-1 text-zinc-200 backdrop-blur-md">
-            <span className="text-zinc-400">本地版本</span>
-            <span className="font-mono-tech font-semibold text-white">
-              v{localVer}
-            </span>
-            {status?.hasUpdate && remoteVer && (
-              <span
-                className="ml-1 font-mono-tech font-semibold"
-                style={{ color: 'var(--accent)' }}
-              >
-                → v{remoteVer}
-              </span>
-            )}
-          </div>
-        ) : game.rootPath ? (
-          <div className="flex items-center gap-1.5 rounded border border-white/15 bg-[#0B0E15]/75 px-2.5 py-1 text-zinc-300 backdrop-blur-md">
-            <HardDrive className="h-3.5 w-3.5 text-zinc-400" />
-            <span>{status?.isInstalled ? '已定位客户端' : '目录未安装游戏'}</span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => openModal('gameSettings')}
-            className="flex items-center gap-1.5 rounded border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-amber-200 backdrop-blur-md transition hover:bg-amber-400/20"
-          >
-            <HardDrive className="h-3.5 w-3.5" />
-            <span>未绑定游戏目录（点击设置）</span>
-          </button>
-        )}
-
-        {isConflict ? (
-          <button
-            type="button"
-            onClick={() => openModal('gameSettings')}
-            className="flex items-center gap-1.5 rounded border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-red-200 backdrop-blur-md transition hover:bg-red-500/25"
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            <span>共享目录渠道冲突</span>
-          </button>
-        ) : isShared ? (
-          <div className="flex items-center gap-1.5 rounded border border-white/15 bg-[#0B0E15]/75 px-2.5 py-1 text-zinc-200 backdrop-blur-md">
-            <Link2 className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-            <span>
-              {settings?.useHardLink ? '共用目录 · 硬链接运行时' : '共用目录 · 切服覆盖模式'}
-            </span>
-            {status?.detectedBaseChannel && status.detectedBaseChannel !== 'Unknown' && (
-              <span className="font-mono-tech text-zinc-400">
-                ({status.detectedBaseChannel})
-              </span>
-            )}
-          </div>
-        ) : null}
-
-        {playtime && (
-          <div className="flex items-center gap-1.5 rounded border border-white/15 bg-[#0B0E15]/75 px-2.5 py-1 text-zinc-300 backdrop-blur-md">
-            <Clock className="h-3.5 w-3.5 text-zinc-400" />
-            <span className="font-mono-tech">{playtime}</span>
-          </div>
-        )}
-
+      ) : !game.rootPath ? (
         <button
           type="button"
-          onClick={() => void refreshStatus(game.iconName)}
-          className="flex h-7 w-7 items-center justify-center rounded border border-white/12 bg-[#0B0E15]/75 text-zinc-400 backdrop-blur-md transition hover:border-white/25 hover:text-white"
-          title="刷新游戏状态"
+          onClick={() => openModal('gameSettings')}
+          className="flex items-center gap-1 rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] text-amber-200 transition hover:bg-amber-400/30"
+          title="点击设置游戏目录"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <HardDrive className="h-3 w-3" />
+          <span>未绑定目录</span>
         </button>
-      </div>
+      ) : null}
+
+      {isConflict ? (
+        <button
+          type="button"
+          onClick={() => openModal('gameSettings')}
+          className="flex items-center gap-1 rounded-full bg-red-500/25 px-2 py-0.5 text-[11px] text-red-200 transition hover:bg-red-500/35"
+          title="共享目录渠道冲突，点击处理"
+        >
+          <AlertTriangle className="h-3 w-3" />
+          <span>冲突</span>
+        </button>
+      ) : isShared ? (
+        <span
+          className="flex items-center gap-1 rounded-full bg-white/[0.08] px-2 py-0.5 text-[11px] text-zinc-200"
+          title={
+            settings?.useHardLink
+              ? `使用硬链接共用本地客户端${status?.detectedBaseChannel ? `（磁盘底层客户端：${status.detectedBaseChannel}）` : ''}，启动时自动链接至当前所选区服`
+              : `多个区服共用同一个安装目录${status?.detectedBaseChannel ? `（当前磁盘覆盖文件来自：${status.detectedBaseChannel}）` : ''}，切换启动时会自动应用对应区服配置`
+          }
+        >
+          <Link2 className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+          <span>{settings?.useHardLink ? '硬链接共用' : '共用目录'}</span>
+        </span>
+      ) : null}
+
+      <button
+        type="button"
+        disabled={refreshing}
+        onClick={() => void handleRefresh()}
+        className="flex h-6 w-6 items-center justify-center rounded-full text-zinc-200 transition hover:bg-white/16 hover:text-white disabled:opacity-60"
+        title="立即刷新本地版本、更新状态与公告资讯"
+      >
+        <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+      </button>
     </div>
   );
 }

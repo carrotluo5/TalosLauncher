@@ -14,6 +14,14 @@ namespace TalosLauncher.Core.Services
             if (System.Threading.Interlocked.Exchange(ref _initialized, 1) == 0)
             {
                 PluginDnsResolver.Configure();
+                try
+                {
+                    Hi3Helper.Hypergryph.Shared.PluginDiagnostics.Initialize();
+                }
+                catch (Exception ex)
+                {
+                    LogHelper.LogError(ex, "CoreBootstrap.PluginDiagnostics.Initialize");
+                }
                 SevenZipLibraryHelper.EnsureAvailable();
             }
 

@@ -1,0 +1,41 @@
+diff --git a/SharedStatic.cs b/SharedStatic.cs
+index 725ee89..128fb0e 100644
+--- a/SharedStatic.cs
++++ b/SharedStatic.cs
+@@ -3,6 +3,7 @@ using Hi3Helper.Plugin.Core.Update;
+ using Hi3Helper.Plugin.Core.Utility;
+ using Microsoft.Extensions.Logging;
+ using System;
++using System.Collections.Concurrent;
+ using System.Collections.Generic;
+ using System.Runtime.InteropServices;
+ using System.Runtime.InteropServices.Marshalling;
+@@ -115,8 +116,9 @@ public class SharedStatic
+     #endregion
+ 
+     #region API Exports
+-    private static readonly Dictionary<string, nint>                                     RegisteredApiExports       = new(StringComparer.OrdinalIgnoreCase);
+-    private static readonly Dictionary<string, nint>.AlternateLookup<ReadOnlySpan<char>> RegisteredApiExportsLookup = RegisteredApiExports.GetAlternateLookup<ReadOnlySpan<char>>();
++    private static readonly Dictionary<string, nint>                                     RegisteredApiExports          = new(StringComparer.OrdinalIgnoreCase);
++    private static readonly ConcurrentDictionary<string, object>                         RegisteredApiExportDelegates  = new(StringComparer.OrdinalIgnoreCase);
++    private static readonly Dictionary<string, nint>.AlternateLookup<ReadOnlySpan<char>> RegisteredApiExportsLookup    = RegisteredApiExports.GetAlternateLookup<ReadOnlySpan<char>>();
+ 
+     protected unsafe delegate void* GetUnknownPointerDelegate();
+     protected unsafe delegate void  GetPluginUpdateCdnListDelegate(int* count, ushort*** ptr);
+@@ -336,7 +338,15 @@ public class SharedStatic
+     /// <param name="callback">The callback of the function.</param>
+     /// <returns><c>True</c> if it's added. <c>False</c> if the same export name is already registered.</returns>
+     public static bool TryRegisterApiExport<T>(string apiExportName, T callback)
+-        where T : notnull => RegisteredApiExports.TryAdd(apiExportName, Marshal.GetFunctionPointerForDelegate(callback));
++        where T : notnull
++    {
++        if (!RegisteredApiExports.TryAdd(apiExportName, Marshal.GetFunctionPointerForDelegate(callback)))
++            return false;
++
++        // Keep managed delegate alive so unmanaged function pointers cannot trigger CallbackOnCollectedDelegate after GC.
++        RegisteredApiExportDelegates[apiExportName] = callback;
++        return true;
++    }
+ 
+     /// <summary>
+     /// Retrieve the pointer of the API exports from the lookup table.

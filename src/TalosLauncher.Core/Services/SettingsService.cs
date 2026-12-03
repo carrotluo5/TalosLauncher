@@ -20,6 +20,8 @@ namespace TalosLauncher.Core.Services
         public bool? CheckGameUpdates { get; set; }
         public bool? ArchiveLauncherImages { get; set; }
         public bool? HideToolSidebar { get; set; }
+        public bool? ShowGameData { get; set; }
+        public bool? GameDataExpanded { get; set; }
         public bool? UseHardLink { get; set; }
         public string AccentMode { get; set; }
         public bool? EnableVideoBackground { get; set; }
@@ -48,6 +50,8 @@ namespace TalosLauncher.Core.Services
                 CheckGameUpdates = cfg.CheckGameUpdates,
                 ArchiveLauncherImages = cfg.ArchiveLauncherImages,
                 HideToolSidebar = cfg.HideToolSidebar,
+                ShowGameData = cfg.ShowGameData,
+                GameDataExpanded = cfg.GameDataExpanded,
                 UseHardLink = cfg.UseHardLink,
                 AccentMode = prefs.AccentMode ?? "game",
                 EnableVideoBackground = prefs.EnableVideoBackground,
@@ -57,7 +61,7 @@ namespace TalosLauncher.Core.Services
                     StringComparer.OrdinalIgnoreCase),
                 SelectedIconName = prefs.SelectedIconName ?? "",
                 IsElevated = isElevated,
-                AppVersion = "0.1.0",
+                AppVersion = typeof(SettingsService).Assembly.GetName().Version.ToString(3),
                 ConfigDir = LauncherPaths.DefaultConfigDir,
                 PayloadDir = LauncherPaths.PayloadRootDir,
                 LogsDir = LauncherPaths.LogsDir
@@ -83,6 +87,8 @@ namespace TalosLauncher.Core.Services
                 if (req.CheckGameUpdates.HasValue) cfg.CheckGameUpdates = req.CheckGameUpdates.Value;
                 if (req.ArchiveLauncherImages.HasValue) cfg.ArchiveLauncherImages = req.ArchiveLauncherImages.Value;
                 if (req.HideToolSidebar.HasValue) cfg.HideToolSidebar = req.HideToolSidebar.Value;
+                if (req.ShowGameData.HasValue) cfg.ShowGameData = req.ShowGameData.Value;
+                if (req.GameDataExpanded.HasValue) cfg.GameDataExpanded = req.GameDataExpanded.Value;
                 if (req.UseHardLink.HasValue) cfg.UseHardLink = req.UseHardLink.Value;
             });
 

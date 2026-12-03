@@ -11,6 +11,11 @@ interface ModalShellProps {
   footer?: ReactNode;
 }
 
+const MODAL_TRANSITION = {
+  duration: 0.2,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
 export function ModalShell({
   title,
   subtitle,
@@ -20,17 +25,22 @@ export function ModalShell({
   footer,
 }: ModalShellProps) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-6 backdrop-blur-sm"
+    <motion.div
+      data-testid="modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={MODAL_TRANSITION}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-md"
       onClick={onClose}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 8 }}
-        transition={{ duration: 0.16, ease: 'easeOut' }}
+        exit={{ opacity: 0, scale: 0.96, y: 10 }}
+        transition={MODAL_TRANSITION}
         onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[85vh] max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0D1119]/95 shadow-[0_24px_80px_rgba(0,0,0,0.75)] backdrop-blur-xl ${widthClass}`}
+        className={`flex max-h-[85vh] max-w-[92vw] flex-col overflow-hidden rounded-[16px] bg-[#1D1E24]/95 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-xl ${widthClass}`}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="min-w-0">
@@ -41,6 +51,7 @@ export function ModalShell({
           </div>
           <button
             type="button"
+            data-testid="modal-close-button"
             onClick={onClose}
             className="ml-4 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white"
           >
@@ -56,6 +67,6 @@ export function ModalShell({
           </div>
         )}
       </motion.div>
-    </div>
+    </motion.div>
   );
 }

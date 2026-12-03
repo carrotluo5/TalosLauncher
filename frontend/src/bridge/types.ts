@@ -59,6 +59,7 @@ export type GameStateKind =
   | 'notInstalled'
   | 'hasUpdate'
   | 'downloading'
+  | 'pausing'
   | 'paused'
   | 'repairing'
   | 'running'
@@ -216,6 +217,8 @@ export interface AppSettingsDto {
   checkGameUpdates: boolean;
   archiveLauncherImages: boolean;
   hideToolSidebar: boolean;
+  showGameData: boolean;
+  gameDataExpanded: boolean;
   useHardLink: boolean;
   accentMode: 'game' | 'endfield' | 'arknights';
   enableVideoBackground: boolean;
@@ -227,6 +230,92 @@ export interface AppSettingsDto {
   configDir: string;
   payloadDir: string;
   logsDir: string;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  available: boolean;
+  releaseUrl: string | null;
+  downloadBytes: number;
+}
+
+export type SignProvider = 'skyland' | 'skport';
+
+export interface SignProviderStateDto {
+  provider: SignProvider;
+  tokenCount: number;
+  maskedTokens: string[];
+  signEnabled: boolean;
+  startupSignEnabled: boolean;
+  lastAutoSignDate: string;
+  logs: string[];
+}
+
+export interface SkylandQrLoginDto {
+  scanId: string;
+  scanUrl: string;
+}
+
+export interface SkylandQrPollDto {
+  status: number;
+  message: string;
+  completed: boolean;
+  expired: boolean;
+  state: SignProviderStateDto;
+}
+
+export interface SignRunResultDto {
+  success: boolean;
+  succeeded: number;
+  failed: number;
+  messages: string[];
+  state: SignProviderStateDto;
+}
+
+export interface SignProgressEvent {
+  provider: SignProvider;
+  message: string;
+  done: boolean;
+  success: boolean;
+}
+
+export interface DashboardRoleSummaryDto {
+  uid: string;
+  nickname: string;
+}
+
+export interface DashboardMetricDto {
+  iconName: string;
+  iconUrl: string;
+  label: string;
+  current: string;
+  total: string;
+  ratioPercent: number | null;
+  rawText: string;
+}
+
+export interface GameDashboardDto {
+  iconName: string;
+  supportsGameData: boolean;
+  visible: boolean;
+  expanded: boolean;
+  weeklyPlaytime: string;
+  totalPlaytime: string;
+  playtimeSummary: string;
+  hasData: boolean;
+  loading: boolean;
+  playerName: string;
+  playerLevel: string;
+  selectedUid: string;
+  selectedIndex: number;
+  roleCount: number;
+  roles: DashboardRoleSummaryDto[];
+  metrics: DashboardMetricDto[];
+  statusMessage: string;
+  emptyMessage: string;
+  disclaimer: string;
+  needsSkylandLogin: boolean;
 }
 
 export interface WindowStateDto {

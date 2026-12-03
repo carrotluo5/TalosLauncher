@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
+using Hi3Helper.Hypergryph.Shared;
 using Hi3Helper.Plugin.Core.Management;
 using TalosLauncher.Core.Models;
 using XelLauncher.Helpers;
@@ -26,7 +29,8 @@ namespace TalosLauncher.Core.Services
             string iconName,
             string selectedAccountId,
             Func<string, Task<string>> pickFolderAsync,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            bool? isElevated = null)
         {
             var channel = GameChannelCatalog.Get(iconName)
                 ?? throw new ArgumentException($"未知游戏渠道: {iconName}", nameof(iconName));
@@ -57,6 +61,8 @@ namespace TalosLauncher.Core.Services
                 path = picked;
                 cfg = ConfigHelper.Load();
             }
+
+            EnsureElevationForLaunch(canonical, isElevated ?? IsRunningAsAdministrator());
 
             if (GameRepairManager.IsRepairing(path))
                 throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Repair.UpdateRunning"));
@@ -101,6 +107,9 @@ namespace TalosLauncher.Core.Services
                         throw new InvalidOperationException(Localizer.GetRequiredString("App.LinkedClient.Error.GroupBusy"));
                     }
                 }
+
+                if (!string.IsNullOrWhiteSpace(selectedAccountId))
+                    ValidateLaunchAccount(AccountService.GetState(canonical), selectedAccountId);
 
                 var useLinkedRuntime =
                     cfg.UseHardLink &&
@@ -175,16 +184,15 @@ namespace TalosLauncher.Core.Services
                         operationAlreadyCoordinated: launchLease != null).ConfigureAwait(false);
                 }
 
-                bool accountSwitchEnabled = Account.Supports(canonical) &&
-                    (ConfigHelper.Load().Games.Find(g => string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase))?.AccountSwitchEnabled == true);
-
-                if (accountSwitchEnabled && !string.IsNullOrWhiteSpace(selectedAccountId))
+                var accountState = AccountService.GetState(canonical);
+                if (!string.IsNullOrWhiteSpace(selectedAccountId))
                 {
+                    ValidateLaunchAccount(accountState, selectedAccountId);
                     EmitProgress(canonical, "launch", "account", Localizer.GetRequiredString("App.Game.SwitchingAccount"));
                     await Account.RestoreAsync(canonical, selectedAccountId).ConfigureAwait(false);
                 }
 
-                if (accountSwitchEnabled)
+                if (accountState.Supported && accountState.Enabled)
                     accountDetection = Account.BeginDetection(canonical);
 
                 EmitProgress(canonical, "launch", "starting", Localizer.GetRequiredString("App.Game.WaitingProcess"));
@@ -247,6 +255,38 @@ namespace TalosLauncher.Core.Services
             }
         }
 
+        internal static bool IsRunningAsAdministrator()
+        {
+            try
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                var principal = new WindowsPrincipal(identity);
+                return principal.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static void EnsureElevationForLaunch(string canonicalIconName, bool isElevated)
+        {
+            if (EndfieldLauncher.Supports(canonicalIconName) && !isElevated)
+            {
+                throw new InvalidOperationException(
+                    "启动《明日方舟：终末地》需要管理员权限以通过官方父进程校验（否则游戏会提示“请从官方启动器启动”）。请在「设置 → 常规」点击「立即以管理员身份重启」，或右键以管理员身份运行 TalosLauncher。");
+            }
+        }
+
+        private static void ValidateLaunchAccount(AccountStateDto state, string accountId)
+        {
+            if (state.Supported && state.Enabled && state.Accounts.Any(account =>
+                    string.Equals(account.Id, accountId, StringComparison.Ordinal) && account.IsEnabled && account.HasSnapshot))
+                return;
+
+            throw new InvalidOperationException("选中的账号无法用于当前区服启动，请刷新账号列表后重试。");
+        }
+
         public static async Task StartInstallOrUpdateAsync(
             string iconName,
             Func<string, Task<string>> pickFolderAsync,
@@ -274,10 +314,26 @@ namespace TalosLauncher.Core.Services
 
             LinkedClientPolicy.ThrowIfSharedClient(canonical, path);
 
-            var update = GameUpdateManager.StartOrAttach(canonical, path, out bool started);
-            GameStatusService.PublishOperationOverlay(
-                canonical, "downloading", 0, 0, 0, 0,
-                Localizer.GetRequiredString("App.Game.Install.Init"), update.CanPause);
+            ActiveGameUpdate update;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                update = GameUpdateManager.StartOrAttach(canonical, path, out var started);
+                if (started) break;
+                var waitThenResume = update.IsCancellationRequested;
+                try
+                {
+                    await update.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && (waitThenResume || IsCancellation(ex)))
+                {
+                    // The original request reports the outcome of the previous task.
+                }
+                if (!waitThenResume) return;
+            }
+
+            GameStatusService.PublishUpdateProgress(update, 0, 0, 0, 0,
+                Localizer.GetRequiredString("App.Game.Install.Init"));
 
             var speedLock = new object();
             long speedBaseBytes = 0;
@@ -329,10 +385,8 @@ namespace TalosLauncher.Core.Services
                 var label = FormatInstallProgress(progress.State, progress.Downloaded, progress.Total)
                     ?? Localizer.GetRequiredString("App.Game.Install.Updating");
 
-                GameStatusService.PublishOperationOverlay(
-                    canonical,
-                    update.IsCancellationRequested ? "paused" : "downloading",
-                    pct, progress.Downloaded, progress.Total, currentSpeed, label, update.CanPause);
+                GameStatusService.PublishUpdateProgress(
+                    update, pct, progress.Downloaded, progress.Total, currentSpeed, label, progress);
 
                 OperationProgress?.Invoke(new OperationProgressEvent
                 {
@@ -351,7 +405,7 @@ namespace TalosLauncher.Core.Services
             try
             {
                 update.ProgressChanged += OnProgress;
-                if (!started && update.LastProgress != null)
+                if (update.LastProgress != null)
                     OnProgress(update.LastProgress);
 
                 await update.Task.ConfigureAwait(false);
@@ -421,7 +475,9 @@ namespace TalosLauncher.Core.Services
             finally
             {
                 update.ProgressChanged -= OnProgress;
-                await GameStatusService.RefreshStatusAsync(canonical, CancellationToken.None).ConfigureAwait(false);
+                GameStatusService.PublishPathStatuses(path);
+                if (!update.IsCancellationRequested && GameUpdateManager.Find(path) == null)
+                    await GameStatusService.RefreshPathStatusesAsync(path).ConfigureAwait(false);
             }
         }
 
@@ -434,14 +490,9 @@ namespace TalosLauncher.Core.Services
 
             var update = GameUpdateManager.Find(path);
             if (update == null) return false;
-            var paused = update.Cancel();
-            if (paused)
-            {
-                GameStatusService.PublishOperationOverlay(
-                    iconName, "paused", 0, 0, 0, 0,
-                    Localizer.GetRequiredString("App.Game.Install.Paused"), false);
-            }
-            return paused;
+            if (!update.Cancel()) return false;
+            GameStatusService.PublishPathStatuses(path);
+            return true;
         }
 
         public static async Task StartPreloadAsync(string iconName, CancellationToken ct = default)
@@ -589,17 +640,78 @@ namespace TalosLauncher.Core.Services
             var path = entry?.RootPath ?? "";
             if (string.IsNullOrWhiteSpace(path)) return false;
 
-            bool deleted = false;
-            var cachePath = Path.Combine(path, "Diffs");
-            if (Directory.Exists(cachePath))
+            try
             {
-                Directory.Delete(cachePath, true);
-                deleted = true;
+                return ClearDownloadCacheForPath(path, entry.IconName);
             }
+            finally
+            {
+                GameStatusService.PublishPathStatuses(path);
+            }
+        }
 
-            GameUpdateManager.ClearPaused(path);
-            _ = GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None);
-            return deleted;
+        internal static bool ClearDownloadCacheForPath(string path, string iconName = null)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            path = Path.GetFullPath(path);
+            if (!LinkedClientOperationCoordinator.TryAcquire(iconName, path, out var lease))
+                throw new InvalidOperationException("当前安装目录有正在进行的操作，请等待结束后再清理缓存。");
+
+            using (lease)
+            {
+                var ancestors = new Stack<DirectoryInfo>();
+                for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
+                    ancestors.Push(directory);
+                foreach (var directory in ancestors)
+                    RejectCacheDirectoryLink(directory.FullName);
+
+                var legacyDiffs = Path.Combine(path, "Diffs");
+                var legacyCollapseDiffs = Path.Combine(path, "_Collapse_Diffs");
+                RejectCacheDirectoryLink(legacyDiffs);
+                RejectCacheDirectoryLink(legacyCollapseDiffs);
+                string[] candidateDirs =
+                [
+                    PluginPaths.In(path, "downloads"),
+                    PluginPaths.In(path, "delta-temp"),
+                    PluginPaths.In(path, "apply-stage"),
+                    legacyDiffs,
+                    legacyCollapseDiffs
+                ];
+
+                // Once deletion starts, even a partial failure may invalidate a preload.
+                if (iconName != null)
+                    ConfigHelper.Update(cfg => ResetPreloadCompletion(cfg.GameStatusCache.Values, path));
+
+                var deleted = false;
+                foreach (var dir in candidateDirs)
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    Directory.Delete(dir, recursive: true);
+                    deleted = true;
+                }
+                GameUpdateManager.ClearPaused(path);
+                return deleted;
+            }
+        }
+
+        private static void RejectCacheDirectoryLink(string path)
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException($"下载缓存路径含有目录链接，无法清理：{path}");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+
+        internal static void ResetPreloadCompletion(IEnumerable<CachedGameStatus> statuses, string path)
+        {
+            foreach (var status in statuses)
+            {
+                if (status != null && status.PreloadCompleted && SharedRootManager.PathsEqual(status.InstallPath, path))
+                    status.PreloadCompleted = false;
+            }
         }
 
         private static async Task WatchProcessExitAndRestoreAsync(Process process, string iconName)
