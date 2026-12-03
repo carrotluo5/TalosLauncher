@@ -1,0 +1,250 @@
+export type GameFamily = 'Endfield' | 'Arknights';
+
+export interface GameChannelDto {
+  iconName: string;
+  storeName: string;
+  labelZh: string;
+  labelEn: string;
+  family: string;
+  gameId: string;
+  channel: string;
+  channelLabel: string;
+  compatibilityGroup: string;
+  iconUrl: string;
+  fallbackCoverUrl: string;
+  roundIconCorners: boolean;
+  supportsGameManagement: boolean;
+  supportsAccountSwitch: boolean;
+  supportsPayloadUpdate: boolean;
+  isConfigured: boolean;
+  isAvailable: boolean;
+}
+
+export interface ToolLinkDto {
+  id: string;
+  name: string;
+  url: string;
+  iconUrl: string;
+  builtIn: boolean;
+}
+
+export interface GameItemDto {
+  iconName: string;
+  displayName: string;
+  labelZh: string;
+  labelEn: string;
+  family: string;
+  gameId: string;
+  channel: string;
+  channelLabel: string;
+  rootPath: string;
+  localVersion: string;
+  accountSwitchEnabled: boolean;
+  customLaunchArgsEnabled: boolean;
+  customLaunchArgs: string;
+  independentChannelClient: boolean;
+  linkedClientGroupId: string;
+  supportsGameManagement: boolean;
+  supportsAccountSwitch: boolean;
+  supportsPayloadUpdate: boolean;
+  iconUrl: string;
+  fallbackCoverUrl: string;
+  roundIconCorners: boolean;
+  playtimeText: string;
+  tools: ToolLinkDto[];
+}
+
+export type GameStateKind =
+  | 'ready'
+  | 'notInstalled'
+  | 'hasUpdate'
+  | 'downloading'
+  | 'paused'
+  | 'repairing'
+  | 'running'
+  | 'conflict'
+  | 'unknown';
+
+export interface GameStatusDto {
+  iconName: string;
+  state: GameStateKind;
+  isInstalled: boolean;
+  hasUpdate: boolean;
+  hasPreload: boolean;
+  preloadCompleted: boolean;
+  isRunning: boolean;
+  canPause: boolean;
+  localVersion: string;
+  remoteVersion: string;
+  preloadVersion: string;
+  installPath: string;
+  sharedRootMode: string;
+  detectedBaseChannel: string;
+  isSharedRoot: boolean;
+  sharedChannels: string[];
+  playtimeText: string;
+  progressPercent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+  operationStage: string;
+  errorMessage: string;
+}
+
+export interface OperationProgressEvent {
+  iconName: string;
+  kind: string;
+  stage: string;
+  message: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  progressPercent: number;
+  speedBytesPerSec: number;
+  canPause: boolean;
+  done: boolean;
+  failed: boolean;
+  canceled: boolean;
+}
+
+export interface NoticeBannerDto {
+  imageUrl: string;
+  jumpUrl: string;
+}
+
+export interface NoticeItemDto {
+  category: string;
+  title: string;
+  date: string;
+  jumpUrl: string;
+}
+
+export interface GameMediaDto {
+  iconName: string;
+  coverUrl: string;
+  customVideoUrl: string;
+  isVideoEnabled: boolean;
+  banners: NoticeBannerDto[];
+  notices: NoticeItemDto[];
+}
+
+export interface AccountInfoDto {
+  id: string;
+  remark: string;
+  isDefault: boolean;
+  isEnabled: boolean;
+  hasSnapshot: boolean;
+}
+
+export interface AccountStateDto {
+  iconName: string;
+  supported: boolean;
+  enabled: boolean;
+  sdkIdentified: boolean;
+  defaultAccountId: string;
+  accounts: AccountInfoDto[];
+}
+
+export interface ServerPayloadInfoDto {
+  iconName: string;
+  payloadDirectoryName: string;
+  displayNameZh: string;
+  displayNameEn: string;
+  family: string;
+  version: string;
+  fileCount: number;
+  totalBytes: number;
+  updatedAtUtc: string;
+  directoryExists: boolean;
+  autoUpdateEnabled: boolean;
+  supportsOnlineUpdate: boolean;
+  isCurrentVersion: boolean;
+}
+
+export interface PayloadProgressEvent {
+  iconName: string;
+  stage: string;
+  version: string;
+  currentFile: string;
+  fileIndex: number;
+  fileCount: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  done: boolean;
+  failed: boolean;
+  errorMessage: string;
+}
+
+export interface LegacyDetectionDto {
+  configExists: boolean;
+  configPath: string;
+  configuredGamesCount: number;
+  configuredInstalledGamesCount: number;
+  accountBackupCount: number;
+  hasPlaytime: boolean;
+  hasCovers: boolean;
+  detectedLoadPath: string;
+  detectedLoadChannels: string[];
+  hasEndSteam: boolean;
+  alreadyImportedAtUtc: string;
+  shouldPromptImport: boolean;
+}
+
+export interface ImportLegacyOptions {
+  importConfig: boolean;
+  importAccounts: boolean;
+  importPlaytime: boolean;
+  importCovers: boolean;
+  importPayloads: boolean;
+  customLoadPath: string;
+}
+
+export interface ImportLegacyResultDto {
+  importedGames: number;
+  importedAccounts: number;
+  importedPayloadChannels: number;
+  importedPlaytime: boolean;
+  importedCovers: boolean;
+  warnings: string[];
+}
+
+export interface AppSettingsDto {
+  language: string;
+  closeAfterLaunch: boolean;
+  hideToTrayOnLaunch: boolean;
+  showTrayIcon: boolean;
+  minimizeToTray: boolean;
+  checkGameUpdates: boolean;
+  archiveLauncherImages: boolean;
+  hideToolSidebar: boolean;
+  useHardLink: boolean;
+  accentMode: 'game' | 'endfield' | 'arknights';
+  enableVideoBackground: boolean;
+  requireAdminOnStartup: boolean;
+  customVideoBgPaths: Record<string, string>;
+  selectedIconName: string;
+  isElevated: boolean;
+  appVersion: string;
+  configDir: string;
+  payloadDir: string;
+  logsDir: string;
+}
+
+export interface WindowStateDto {
+  isMaximized: boolean;
+  isElevated: boolean;
+}
+
+export interface BootStateDto {
+  settings: AppSettingsDto;
+  games: GameItemDto[];
+  channels: GameChannelDto[];
+  migration: LegacyDetectionDto;
+  selectedIconName: string;
+  windowState: WindowStateDto;
+}
+
+export interface ToastMessage {
+  id: string;
+  kind: 'info' | 'success' | 'warn' | 'error';
+  message: string;
+}

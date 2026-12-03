@@ -1,0 +1,341 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
+using TalosLauncher.Core.Services;
+using TalosLauncher.Host.Bridge;
+using XelLauncher.Helpers;
+using WinForms = System.Windows.Forms;
+
+namespace TalosLauncher.Host
+{
+    public partial class MainWindow : Window
+    {
+        private const int WmNclButtonDown = 0x00A1;
+        private const int HtCaption = 0x0002;
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private readonly bool _isElevated;
+        private readonly bool _startHidden;
+        private readonly BridgeDispatcher _bridge;
+        private WinForms.NotifyIcon _trayIcon;
+        private bool _forceClosing;
+
+        public MainWindow(bool isElevated, bool startHidden = false)
+        {
+            _isElevated = isElevated;
+            _startHidden = startHidden;
+            InitializeComponent();
+
+            _bridge = new BridgeDispatcher(this, isElevated);
+
+            StateChanged += OnWindowStateChanged;
+            Loaded += OnWindowLoaded;
+            Closing += OnWindowClosing;
+
+            InitializeTrayIcon();
+            ApplyTrayVisibility(ConfigHelper.Load().ShowTrayIcon);
+        }
+
+        private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+        {
+            if (_startHidden)
+            {
+                HideToTray();
+            }
+
+            await InitializeWebViewAsync();
+        }
+
+        private async Task InitializeWebViewAsync()
+        {
+            try
+            {
+                Directory.CreateDirectory(LauncherPaths.WebView2UserDataDir);
+                Directory.CreateDirectory(LauncherPaths.GameCoversDir);
+                Directory.CreateDirectory(LauncherPaths.CustomMediaDir);
+
+                var wwwrootDir = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+                Directory.CreateDirectory(wwwrootDir);
+
+                var iconsDir = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon");
+                Directory.CreateDirectory(iconsDir);
+
+                var env = await CoreWebView2Environment.CreateAsync(
+                    browserExecutableFolder: null,
+                    userDataFolder: LauncherPaths.WebView2UserDataDir);
+
+                await WebView.EnsureCoreWebView2Async(env);
+
+                var core = WebView.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = Debugger.IsAttached;
+                core.Settings.IsStatusBarEnabled = false;
+                core.Settings.AreDevToolsEnabled = true;
+                core.Settings.AreBrowserAcceleratorKeysEnabled = Debugger.IsAttached;
+                core.Settings.IsZoomControlEnabled = false;
+
+                core.SetVirtualHostNameToFolderMapping(
+                    "app.talos.local",
+                    wwwrootDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                core.SetVirtualHostNameToFolderMapping(
+                    "covers.talos.local",
+                    LauncherPaths.GameCoversDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                core.SetVirtualHostNameToFolderMapping(
+                    "icons.talos.local",
+                    iconsDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                core.SetVirtualHostNameToFolderMapping(
+                    "media.talos.local",
+                    LauncherPaths.CustomMediaDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+
+                var devUrl = Environment.GetEnvironmentVariable("TALOS_DEV_URL");
+                Uri devUri = null;
+                if (!string.IsNullOrWhiteSpace(devUrl))
+                    Uri.TryCreate(devUrl, UriKind.Absolute, out devUri);
+
+                core.NavigationStarting += (_, args) =>
+                {
+                    if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri)) return;
+                    if (IsAllowedInternalUri(uri, devUri)) return;
+
+                    args.Cancel = true;
+                    OpenExternalUri(uri);
+                };
+
+                core.NewWindowRequested += (_, args) =>
+                {
+                    args.Handled = true;
+                    if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
+                        OpenExternalUri(uri);
+                };
+
+                _bridge.AttachWebView(core);
+
+                if (devUri != null)
+                {
+                    WebView.Source = devUri;
+                }
+                else
+                {
+                    var indexPath = Path.Combine(wwwrootDir, "index.html");
+                    if (File.Exists(indexPath))
+                    {
+                        WebView.Source = new Uri("https://app.talos.local/index.html");
+                    }
+                    else
+                    {
+                        core.NavigateToString(
+                            "<html><body style='background:#0A0C10;color:#E5E7EB;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div><h2>TalosLauncher Host Ready</h2><p>Frontend assets not found in wwwroot/.</p></div></body></html>");
+                    }
+                }
+
+                LogHelper.Log("WebView2 initialized cleanly.");
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, "WebView2 initialization failed");
+                MessageBox.Show(
+                    $"初始化 WebView2 失败：{ex.Message}",
+                    "TalosLauncher",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+
+        private static bool IsAllowedInternalUri(Uri uri, Uri devUri)
+        {
+            if (uri.Scheme is "about" or "data" or "blob")
+                return true;
+
+            if (uri.Host.EndsWith(".talos.local", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (devUri != null &&
+                string.Equals(uri.Scheme, devUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(uri.Host, devUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                uri.Port == devUri.Port)
+                return true;
+
+            return false;
+        }
+
+        private static void OpenExternalUri(Uri uri)
+        {
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, "OpenExternalUri");
+            }
+        }
+
+        public void StartNativeDrag()
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            ReleaseCapture();
+            SendMessage(hwnd, WmNclButtonDown, new IntPtr(HtCaption), IntPtr.Zero);
+        }
+
+        public void ToggleMaximize()
+        {
+            WindowState = WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+        }
+
+        public object GetWindowStateDto() => new
+        {
+            isMaximized = WindowState == WindowState.Maximized,
+            isElevated = _isElevated
+        };
+
+        public string PickFolder(string title, string initialDirectory)
+        {
+            var dialog = new OpenFolderDialog
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? "选择目录" : title,
+                Multiselect = false
+            };
+            if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+                dialog.InitialDirectory = initialDirectory;
+
+            return dialog.ShowDialog(this) == true ? dialog.FolderName : null;
+        }
+
+        public string PickVideoFile(string title)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? "选择背景视频" : title,
+                Filter = "视频文件 (*.mp4;*.webm)|*.mp4;*.webm|所有文件 (*.*)|*.*",
+                Multiselect = false
+            };
+            return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+        }
+
+        public void RequestClose(bool force)
+        {
+            if (force)
+            {
+                ForceQuit();
+                return;
+            }
+
+            if (ConfigHelper.Load().MinimizeToTray)
+            {
+                HideToTray();
+                return;
+            }
+
+            ForceQuit();
+        }
+
+        public void ForceQuit()
+        {
+            _forceClosing = true;
+            Close();
+        }
+
+        public async void HideToTray()
+        {
+            ApplyTrayVisibility(true);
+            Hide();
+            try
+            {
+                if (WebView?.CoreWebView2 != null)
+                    await WebView.CoreWebView2.TrySuspendAsync();
+            }
+            catch
+            {
+            }
+        }
+
+        public void ShowFromTray()
+        {
+            if (!IsVisible)
+                Show();
+            if (WindowState == WindowState.Minimized)
+                WindowState = WindowState.Normal;
+            Activate();
+            Topmost = true;
+            Topmost = false;
+            Focus();
+            ApplyTrayVisibility(ConfigHelper.Load().ShowTrayIcon);
+        }
+
+        public void ApplyTrayVisibility(bool show)
+        {
+            if (_trayIcon != null)
+                _trayIcon.Visible = show;
+        }
+
+        private void InitializeTrayIcon()
+        {
+            var icoPath = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon", "icon.ico");
+            Icon trayIco = File.Exists(icoPath)
+                ? new Icon(icoPath)
+                : SystemIcons.Application;
+
+            var menu = new WinForms.ContextMenuStrip();
+            menu.Items.Add("显示主窗口", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add("退出 TalosLauncher", null, (_, _) => Dispatcher.Invoke(ForceQuit));
+
+            _trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = trayIco,
+                Text = "TalosLauncher",
+                ContextMenuStrip = menu,
+                Visible = false
+            };
+            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowFromTray);
+        }
+
+        private void OnWindowStateChanged(object sender, EventArgs e)
+        {
+            RootGrid.Margin = WindowState == WindowState.Maximized
+                ? new Thickness(7)
+                : new Thickness(0);
+
+            _bridge.PushEvent("window:stateChanged", GetWindowStateDto());
+        }
+
+        private void OnWindowClosing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (!_forceClosing && ConfigHelper.Load().MinimizeToTray)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+
+            _bridge.Dispose();
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+
+            Application.Current?.Shutdown();
+        }
+    }
+}

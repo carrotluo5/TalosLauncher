@@ -1,0 +1,756 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Hi3Helper.Plugin.Core.Management;
+using TalosLauncher.Core.Models;
+using XelLauncher.Helpers;
+using XelLauncher.Models;
+
+namespace TalosLauncher.Core.Services
+{
+    public static class GameLifecycleService
+    {
+        private static readonly ConcurrentDictionary<string, bool> PreloadRunningMap =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public static event Action<OperationProgressEvent> OperationProgress;
+        public static event Action<string, string> ToastRequested; // kind, message
+        public static event Action<string> PostLaunchWindowActionRequested; // "minimize" | "hideToTray" | "close"
+        public static event Action RestoreWindowRequested;
+
+        public static async Task LaunchAsync(
+            string iconName,
+            string selectedAccountId,
+            Func<string, Task<string>> pickFolderAsync,
+            CancellationToken ct = default)
+        {
+            var channel = GameChannelCatalog.Get(iconName)
+                ?? throw new ArgumentException($"未知游戏渠道: {iconName}", nameof(iconName));
+            var canonical = channel.IconName;
+            var isEndfield = channel.Family == GameFamily.Endfield;
+
+            var cfg = ConfigHelper.Load();
+            var entry = cfg.Games.Find(g => string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase));
+            var path = entry?.RootPath ?? "";
+
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            {
+                if (pickFolderAsync == null)
+                    throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.WarnSelectDir"));
+
+                var picked = await pickFolderAsync(
+                    Localizer.GetRequiredString("App.Game.SelectDirTitle").Replace("{0}", channel.GetDisplayName(IsEnglish())))
+                    .ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(picked)) return;
+
+                GameCatalogService.UpdateGameSettings(canonical, rootPath: picked);
+                var exeName = isEndfield ? "Endfield.exe" : "Arknights.exe";
+                if (!File.Exists(Path.Combine(picked, exeName)))
+                {
+                    await GameStatusService.RefreshStatusAsync(canonical, ct).ConfigureAwait(false);
+                    return;
+                }
+                path = picked;
+                cfg = ConfigHelper.Load();
+            }
+
+            if (GameRepairManager.IsRepairing(path))
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Repair.UpdateRunning"));
+
+            var launchDirExpected = GameStatusService.GetExpectedGameLaunchDirectory(canonical, path, cfg);
+            if (GameLauncher.IsGameRunningFromDirectory(launchDirExpected, isEndfield))
+                return;
+
+            var sharedRootResolution = SharedRootManager.ResolveAndPersist(canonical, path, detectBaseChannel: true);
+            if (sharedRootResolution.Mode == SharedRootMode.Conflict)
+                throw new InvalidOperationException("同一游戏目录配置了不兼容的渠道。请为这些渠道设置不同目录后再启动。");
+
+            IDisposable launchLease = null;
+            if (channel.PayloadProfile != null &&
+                !LinkedClientOperationCoordinator.TryAcquire(canonical, path, out launchLease))
+            {
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.LinkedClient.Error.GroupBusy"));
+            }
+
+            Account.Detection accountDetection = null;
+            bool detectionStarted = false;
+
+            try
+            {
+                if (launchLease != null)
+                {
+                    sharedRootResolution = SharedRootManager.ResolveAndPersist(canonical, path, detectBaseChannel: true);
+                    if (sharedRootResolution.Mode == SharedRootMode.Conflict)
+                        throw new InvalidOperationException("同一游戏目录配置了不兼容的渠道。请为这些渠道设置不同目录后再启动。");
+                }
+
+                if (LinkedClientPolicy.IsArknightsChannel(canonical))
+                {
+                    var launchConfig = ConfigHelper.Load();
+                    var launchEntry = LinkedClientPolicy.FindEntry(launchConfig, canonical, path);
+                    var markerExists = ArknightsLinkedClientService.HasLinkedClientMarker(path);
+                    var groupExists = !string.IsNullOrWhiteSpace(launchEntry?.LinkedClientGroupId);
+                    if (ArknightsLinkedClientService.IsPendingClient(launchConfig, canonical, path) ||
+                        ArknightsLinkedClientService.IsPendingDetachClient(launchConfig, canonical, path) ||
+                        markerExists != groupExists)
+                    {
+                        throw new InvalidOperationException(Localizer.GetRequiredString("App.LinkedClient.Error.GroupBusy"));
+                    }
+                }
+
+                var useLinkedRuntime =
+                    cfg.UseHardLink &&
+                    sharedRootResolution.Mode == SharedRootMode.Shared &&
+                    sharedRootResolution.ConfiguredChannels.All(c => c.SupportsGameManagement);
+
+                bool independentClient;
+                string payloadDir;
+                bool needSwitch;
+                if (useLinkedRuntime)
+                {
+                    independentClient = false;
+                    payloadDir = null;
+                    needSwitch = false;
+                }
+                else
+                {
+                    independentClient = LinkedClientPolicy.ShouldSkipServerPayloadSwitch(canonical, path);
+                    payloadDir = independentClient ? null : GameLauncher.GetPayloadDirPath(canonical);
+                    needSwitch = payloadDir != null && Directory.Exists(payloadDir);
+                }
+
+                if (!useLinkedRuntime && needSwitch && GameLauncher.IsGameRunningFromDirectory(path, isEndfield))
+                    throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.CloseClientBeforeSwitch"));
+
+                EmitProgress(canonical, "launch", "preparing", Localizer.GetRequiredString("App.Game.Loading"));
+
+                var launchPath = path;
+                if (useLinkedRuntime)
+                {
+                    var targetIsBase = sharedRootResolution.Base != null &&
+                        string.Equals(sharedRootResolution.Base.Channel, sharedRootResolution.Target.Channel, StringComparison.OrdinalIgnoreCase);
+                    if (!targetIsBase)
+                    {
+                        try
+                        {
+                            if (sharedRootResolution.Base == null)
+                                throw new InvalidDataException("无法识别 Shared Root 当前 BaseChannel。");
+
+                            var runtime = await LinkedRuntimeService.EnsureLinkedRuntimeAsync(
+                                sharedRootResolution,
+                                msg => EmitProgress(canonical, "launch", "linking", msg),
+                                operationAlreadyCoordinated: launchLease != null).ConfigureAwait(false);
+                            launchPath = runtime.RuntimePath;
+                        }
+                        catch (Exception runtimeError)
+                        {
+                            LogHelper.LogError(runtimeError,
+                                $"Linked Runtime fallback | GameId={sharedRootResolution.GameId} | SharedRoot={path}");
+                            EmitProgress(canonical, "launch", "switching", Localizer.GetRequiredString("App.LinkedRuntime.Fallback"));
+
+                            if (GameLauncher.IsGameRunningFromDirectory(path, isEndfield))
+                                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.CloseClientBeforeSwitch"));
+
+                            await GameLauncher.SwitchServerWithResult(
+                                path, canonical,
+                                msg => EmitProgress(canonical, "launch", "switching", msg),
+                                isEndfield,
+                                _ => { },
+                                operationAlreadyCoordinated: launchLease != null).ConfigureAwait(false);
+                            launchPath = path;
+                        }
+                    }
+                }
+                else if (needSwitch)
+                {
+                    await GameLauncher.SwitchServerWithResult(
+                        path, canonical,
+                        msg => EmitProgress(canonical, "launch", "switching", msg),
+                        isEndfield,
+                        _ => { },
+                        operationAlreadyCoordinated: launchLease != null).ConfigureAwait(false);
+                }
+
+                bool accountSwitchEnabled = Account.Supports(canonical) &&
+                    (ConfigHelper.Load().Games.Find(g => string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase))?.AccountSwitchEnabled == true);
+
+                if (accountSwitchEnabled && !string.IsNullOrWhiteSpace(selectedAccountId))
+                {
+                    EmitProgress(canonical, "launch", "account", Localizer.GetRequiredString("App.Game.SwitchingAccount"));
+                    await Account.RestoreAsync(canonical, selectedAccountId).ConfigureAwait(false);
+                }
+
+                if (accountSwitchEnabled)
+                    accountDetection = Account.BeginDetection(canonical);
+
+                EmitProgress(canonical, "launch", "starting", Localizer.GetRequiredString("App.Game.WaitingProcess"));
+                Process gameProc = await GameLauncher.StartArknightsAsync(launchPath, canonical).ConfigureAwait(false);
+
+                if (gameProc?.HasExited == true)
+                {
+                    gameProc.Dispose();
+                    throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.ProcessNotDetected"));
+                }
+
+                for (int i = 0; i < 30 && gameProc == null; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    gameProc = GameLauncher.FindRunningGameProcess(launchPath, isEndfield);
+                    if (gameProc == null) await Task.Delay(1000, ct).ConfigureAwait(false);
+                }
+
+                if (gameProc == null)
+                    throw new TimeoutException(Localizer.GetRequiredString("App.Game.ProcessNotDetected"));
+
+                GamePlaytime.Track(gameProc, channel.GameId);
+                accountDetection?.Start(gameProc);
+                detectionStarted = accountDetection != null;
+
+                EmitProgress(canonical, "launch", "completed", Localizer.GetRequiredString("App.Game.LaunchSuccess"), done: true);
+                ToastRequested?.Invoke("success", Localizer.GetRequiredString("App.Game.LaunchSuccess"));
+
+                var latestCfg = ConfigHelper.Load();
+                if (latestCfg.CloseAfterLaunch && accountDetection?.NeedsIdentification == true)
+                {
+                    PostLaunchWindowActionRequested?.Invoke("hideToTray");
+                    await accountDetection.Completion.ConfigureAwait(false);
+                }
+
+                launchLease?.Dispose();
+                launchLease = null;
+
+                if (latestCfg.CloseAfterLaunch)
+                {
+                    gameProc.Dispose();
+                    PostLaunchWindowActionRequested?.Invoke("close");
+                }
+                else
+                {
+                    PostLaunchWindowActionRequested?.Invoke(latestCfg.HideToTrayOnLaunch ? "hideToTray" : "minimize");
+                    _ = WatchProcessExitAndRestoreAsync(gameProc, canonical);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, $"LaunchAsync({canonical})");
+                EmitProgress(canonical, "launch", "failed", ex.Message, done: true, failed: true);
+                throw;
+            }
+            finally
+            {
+                if (!detectionStarted) accountDetection?.Dispose();
+                launchLease?.Dispose();
+            }
+        }
+
+        public static async Task StartInstallOrUpdateAsync(
+            string iconName,
+            Func<string, Task<string>> pickFolderAsync,
+            CancellationToken ct = default)
+        {
+            var channel = GameChannelCatalog.Get(iconName)
+                ?? throw new ArgumentException($"未知游戏渠道: {iconName}", nameof(iconName));
+            var canonical = channel.IconName;
+            if (!channel.SupportsGameManagement)
+                throw new NotSupportedException("该渠道不支持直接下载或更新。");
+
+            var cfg = ConfigHelper.Load();
+            var entry = cfg.Games.Find(g => string.Equals(g.IconName, canonical, StringComparison.OrdinalIgnoreCase));
+            var path = entry?.RootPath ?? "";
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                if (pickFolderAsync == null)
+                    throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.SelectInstallDir"));
+
+                path = await pickFolderAsync(Localizer.GetRequiredString("App.Game.SelectInstallDir")).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(path)) return;
+                GameCatalogService.UpdateGameSettings(canonical, rootPath: path);
+            }
+
+            LinkedClientPolicy.ThrowIfSharedClient(canonical, path);
+
+            var update = GameUpdateManager.StartOrAttach(canonical, path, out bool started);
+            GameStatusService.PublishOperationOverlay(
+                canonical, "downloading", 0, 0, 0, 0,
+                Localizer.GetRequiredString("App.Game.Install.Init"), update.CanPause);
+
+            var speedLock = new object();
+            long speedBaseBytes = 0;
+            long speedBaseTicks = Environment.TickCount64;
+            double currentSpeed = 0;
+            long lastPushTicks = 0;
+            InstallProgressState? lastState = null;
+
+            void OnProgress(GameUpdateProgress progress)
+            {
+                long now = Environment.TickCount64;
+                double pct = progress.Total > 0 ? Math.Clamp(progress.Downloaded * 100.0 / progress.Total, 0, 100) : 0;
+
+                lock (speedLock)
+                {
+                    if (progress.State.HasFlag(InstallProgressState.Download))
+                    {
+                        if (progress.Downloaded < speedBaseBytes)
+                        {
+                            speedBaseBytes = progress.Downloaded;
+                            speedBaseTicks = now;
+                            currentSpeed = 0;
+                        }
+                        else if (now - speedBaseTicks >= 450)
+                        {
+                            var dt = (now - speedBaseTicks) / 1000.0;
+                            if (dt > 0)
+                                currentSpeed = (progress.Downloaded - speedBaseBytes) / dt;
+                            speedBaseBytes = progress.Downloaded;
+                            speedBaseTicks = now;
+                        }
+                    }
+                    else
+                    {
+                        currentSpeed = 0;
+                    }
+                }
+
+                var stateChanged = lastState != progress.State;
+                if (stateChanged)
+                {
+                    lastState = progress.State;
+                    LogHelper.Log($"Game update state: {canonical} | {path} | {progress.State}");
+                }
+
+                if (!stateChanged && now - lastPushTicks < 180) return;
+                lastPushTicks = now;
+
+                var label = FormatInstallProgress(progress.State, progress.Downloaded, progress.Total)
+                    ?? Localizer.GetRequiredString("App.Game.Install.Updating");
+
+                GameStatusService.PublishOperationOverlay(
+                    canonical,
+                    update.IsCancellationRequested ? "paused" : "downloading",
+                    pct, progress.Downloaded, progress.Total, currentSpeed, label, update.CanPause);
+
+                OperationProgress?.Invoke(new OperationProgressEvent
+                {
+                    IconName = canonical,
+                    Kind = "update",
+                    Stage = progress.State.ToString(),
+                    Message = label,
+                    DownloadedBytes = progress.Downloaded,
+                    TotalBytes = progress.Total,
+                    ProgressPercent = pct,
+                    SpeedBytesPerSec = currentSpeed,
+                    CanPause = update.CanPause
+                });
+            }
+
+            try
+            {
+                update.ProgressChanged += OnProgress;
+                if (!started && update.LastProgress != null)
+                    OnProgress(update.LastProgress);
+
+                await update.Task.ConfigureAwait(false);
+
+                if (update.IsCancellationRequested)
+                {
+                    OperationProgress?.Invoke(new OperationProgressEvent
+                    {
+                        IconName = canonical,
+                        Kind = "update",
+                        Stage = "Paused",
+                        Message = Localizer.GetRequiredString("App.Game.Install.Paused"),
+                        Done = true,
+                        Canceled = true
+                    });
+                    ToastRequested?.Invoke("info", Localizer.GetRequiredString("App.Game.Install.Paused"));
+                }
+                else
+                {
+                    if (!LinkedClientPolicy.ShouldSkipServerPayloadSwitch(update.IconName, path) &&
+                        IsServerPayloadAutoUpdateEnabled(update.IconName))
+                    {
+                        await UpdateServerPayloadAfterGameUpdateAsync(update.IconName).ConfigureAwait(false);
+                    }
+
+                    OperationProgress?.Invoke(new OperationProgressEvent
+                    {
+                        IconName = canonical,
+                        Kind = "update",
+                        Stage = "Completed",
+                        Message = Localizer.GetRequiredString("App.Game.Install.Success"),
+                        ProgressPercent = 100,
+                        Done = true
+                    });
+                    ToastRequested?.Invoke("success", Localizer.GetRequiredString("App.Game.Install.Success"));
+                }
+            }
+            catch (Exception ex) when (IsCancellation(ex))
+            {
+                LogHelper.LogError(ex, $"Game update paused: {canonical} | {path}");
+                OperationProgress?.Invoke(new OperationProgressEvent
+                {
+                    IconName = canonical,
+                    Kind = "update",
+                    Stage = "Paused",
+                    Message = Localizer.GetRequiredString("App.Game.Install.Paused"),
+                    Done = true,
+                    Canceled = true
+                });
+                ToastRequested?.Invoke("info", Localizer.GetRequiredString("App.Game.Install.Paused"));
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, $"Game update failed: {canonical} | {path}");
+                OperationProgress?.Invoke(new OperationProgressEvent
+                {
+                    IconName = canonical,
+                    Kind = "update",
+                    Stage = "Failed",
+                    Message = ex.Message,
+                    Done = true,
+                    Failed = true
+                });
+                ToastRequested?.Invoke("error", ex.Message);
+                throw;
+            }
+            finally
+            {
+                update.ProgressChanged -= OnProgress;
+                await GameStatusService.RefreshStatusAsync(canonical, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        public static bool PauseUpdate(string iconName)
+        {
+            var cfg = ConfigHelper.Load();
+            var entry = cfg.Games.Find(g => string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
+            var path = entry?.RootPath ?? "";
+            if (string.IsNullOrWhiteSpace(path)) return false;
+
+            var update = GameUpdateManager.Find(path);
+            if (update == null) return false;
+            var paused = update.Cancel();
+            if (paused)
+            {
+                GameStatusService.PublishOperationOverlay(
+                    iconName, "paused", 0, 0, 0, 0,
+                    Localizer.GetRequiredString("App.Game.Install.Paused"), false);
+            }
+            return paused;
+        }
+
+        public static async Task StartPreloadAsync(string iconName, CancellationToken ct = default)
+        {
+            var cfg = ConfigHelper.Load();
+            var entry = cfg.Games.Find(g => string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
+            var path = entry?.RootPath ?? "";
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.WarnSelectDir"));
+
+            var operationTarget = SharedRootManager.ResolveMaintenanceTarget(iconName, path, allowUninstalledTarget: false);
+            var effectiveIconName = operationTarget.EffectiveIconName;
+            path = operationTarget.RootPath;
+            LinkedClientPolicy.ThrowIfSharedClient(effectiveIconName, path);
+
+            if (GameUpdateManager.Find(path) != null)
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Preload.UpdateRunning"));
+
+            if (!PreloadRunningMap.TryAdd(path, true))
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Preload.Running"));
+
+            if (!LinkedClientOperationCoordinator.TryAcquire(effectiveIconName, path, out var lease))
+            {
+                PreloadRunningMap.TryRemove(path, out _);
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.LinkedClient.Error.GroupBusy"));
+            }
+
+            try
+            {
+                await LinkedRuntimeService.PrepareSharedRootForMutationAsync(
+                    effectiveIconName, path, SharedRootMutationKind.Preload, ct).ConfigureAwait(false);
+
+                using var svc = new EndfieldService(effectiveIconName);
+                long lastPush = 0;
+                await svc.PreloadAsync(path, (state, downloaded, total) =>
+                {
+                    long now = Environment.TickCount64;
+                    if (now - lastPush < 200 && !state.HasFlag(InstallProgressState.Completed)) return;
+                    lastPush = now;
+                    double pct = total > 0 ? Math.Clamp(downloaded * 100.0 / total, 0, 100) : 0;
+                    var msg = FormatInstallProgress(state, downloaded, total) ?? "Preloading...";
+                    EmitProgress(iconName, "preload", state.ToString(), msg, downloaded, total, pct);
+                }, ct).ConfigureAwait(false);
+
+                MarkPreloadCompleted(iconName, path);
+                EmitProgress(iconName, "preload", "Completed", Localizer.GetRequiredString("App.Game.Preload.Success"), 0, 0, 100, done: true);
+                ToastRequested?.Invoke("success", Localizer.GetRequiredString("App.Game.Preload.Success"));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException && ex.Message.Contains("No preload package", StringComparison.OrdinalIgnoreCase))
+            {
+                ClearPreloadAvailability(iconName, path);
+                EmitProgress(iconName, "preload", "None", Localizer.GetRequiredString("App.Game.Preload.None"), done: true);
+                ToastRequested?.Invoke("info", Localizer.GetRequiredString("App.Game.Preload.None"));
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, $"StartPreloadAsync({iconName})");
+                EmitProgress(iconName, "preload", "Failed", ex.Message, done: true, failed: true);
+                ToastRequested?.Invoke("error", ex.Message);
+                throw;
+            }
+            finally
+            {
+                lease.Dispose();
+                PreloadRunningMap.TryRemove(path, out _);
+                await GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        public static async Task StartRepairAsync(string iconName, CancellationToken ct = default)
+        {
+            var cfg = ConfigHelper.Load();
+            var entry = cfg.Games.Find(g => string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
+            var path = entry?.RootPath ?? "";
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.WarnSelectDir"));
+
+            var operationTarget = SharedRootManager.ResolveMaintenanceTarget(
+                iconName, path, allowUninstalledTarget: false, allowUnknownRepairTarget: true);
+            var effectiveIconName = operationTarget.EffectiveIconName;
+            path = operationTarget.RootPath;
+            LinkedClientPolicy.ThrowIfSharedClient(effectiveIconName, path);
+
+            if (GameUpdateManager.Find(path) != null)
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Repair.UpdateRunning"));
+
+            if (!GameRepairManager.TryStart(effectiveIconName, path))
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Repair.AlreadyRunning"));
+
+            GameStatusService.PublishOperationOverlay(
+                iconName, "repairing", 0, 0, 0, 0,
+                Localizer.GetRequiredString("App.Game.Repair.Init"), false);
+
+            try
+            {
+                operationTarget = SharedRootManager.ResolveMaintenanceTarget(
+                    iconName, path, allowUninstalledTarget: false, allowUnknownRepairTarget: true);
+                effectiveIconName = operationTarget.EffectiveIconName;
+                path = operationTarget.RootPath;
+                LinkedClientPolicy.ThrowIfSharedClient(effectiveIconName, path);
+
+                await LinkedRuntimeService.PrepareSharedRootForMutationAsync(
+                    effectiveIconName, path, SharedRootMutationKind.Repair, ct).ConfigureAwait(false);
+
+                using var svc = new EndfieldService(effectiveIconName);
+                long lastPush = 0;
+                await svc.RepairAsync(path, (state, downloaded, total) =>
+                {
+                    long now = Environment.TickCount64;
+                    if (now - lastPush < 200 && !state.HasFlag(InstallProgressState.Completed)) return;
+                    lastPush = now;
+                    double pct = total > 0 ? Math.Clamp(downloaded * 100.0 / total, 0, 100) : 0;
+                    var label = FormatInstallProgress(state, downloaded, total) ?? Localizer.GetRequiredString("App.Game.Repair.Running");
+                    GameStatusService.PublishOperationOverlay(iconName, "repairing", pct, downloaded, total, 0, label, false);
+                    EmitProgress(iconName, "repair", state.ToString(), label, downloaded, total, pct);
+                }, ct).ConfigureAwait(false);
+
+                SharedRootManager.RecordBaseChannel(effectiveIconName, path, "integrity-repair-completed");
+                EmitProgress(iconName, "repair", "Completed", Localizer.GetRequiredString("App.Game.Repair.Success"), 0, 0, 100, done: true);
+                ToastRequested?.Invoke("success", Localizer.GetRequiredString("App.Game.Repair.Success"));
+            }
+            catch (Exception ex) when (IsCancellation(ex))
+            {
+                EmitProgress(iconName, "repair", "Canceled", Localizer.GetRequiredString("App.Game.Repair.Canceled"), done: true, canceled: true);
+                ToastRequested?.Invoke("info", Localizer.GetRequiredString("App.Game.Repair.Canceled"));
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, $"StartRepairAsync({iconName})");
+                EmitProgress(iconName, "repair", "Failed", ex.Message, done: true, failed: true);
+                ToastRequested?.Invoke("error", ex.Message);
+                throw;
+            }
+            finally
+            {
+                GameRepairManager.Complete(path);
+                await GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        public static bool ClearDownloadCache(string iconName)
+        {
+            var cfg = ConfigHelper.Load();
+            var entry = cfg.Games.Find(g => string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
+            var path = entry?.RootPath ?? "";
+            if (string.IsNullOrWhiteSpace(path)) return false;
+
+            bool deleted = false;
+            var cachePath = Path.Combine(path, "Diffs");
+            if (Directory.Exists(cachePath))
+            {
+                Directory.Delete(cachePath, true);
+                deleted = true;
+            }
+
+            GameUpdateManager.ClearPaused(path);
+            _ = GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None);
+            return deleted;
+        }
+
+        private static async Task WatchProcessExitAndRestoreAsync(Process process, string iconName)
+        {
+            using (process)
+            {
+                try
+                {
+                    await process.WaitForExitAsync().ConfigureAwait(false);
+                    RestoreWindowRequested?.Invoke();
+                    await GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    LogHelper.LogError(ex, "WatchProcessExitAndRestore");
+                }
+            }
+        }
+
+        private static void MarkPreloadCompleted(string iconName, string installPath)
+        {
+            try
+            {
+                ConfigHelper.Update(cfg =>
+                {
+                    cfg.GameStatusCache.TryGetValue(iconName, out var cached);
+                    var preloadVersion = cached?.PreloadVersion ?? "";
+                    cfg.GameStatusCache[iconName] = new CachedGameStatus
+                    {
+                        IsInstalled = cached?.IsInstalled ?? true,
+                        HasUpdate = cached?.HasUpdate ?? false,
+                        HasPreload = true,
+                        PreloadCompleted = true,
+                        LocalVersion = cached?.LocalVersion ?? "",
+                        RemoteVersion = cached?.RemoteVersion ?? "",
+                        PreloadVersion = preloadVersion,
+                        InstallPath = installPath
+                    };
+                });
+            }
+            catch { }
+        }
+
+        private static void ClearPreloadAvailability(string iconName, string installPath)
+        {
+            try
+            {
+                ConfigHelper.Update(cfg =>
+                {
+                    if (cfg.GameStatusCache.TryGetValue(iconName, out var cached) &&
+                        SharedRootManager.PathsEqual(cached.InstallPath, installPath))
+                    {
+                        cached.HasPreload = false;
+                        cached.PreloadCompleted = false;
+                        cached.PreloadVersion = "";
+                    }
+                });
+            }
+            catch { }
+        }
+
+        private static async Task UpdateServerPayloadAfterGameUpdateAsync(string iconName)
+        {
+            var profile = ServerPayloadUpdater.GetProfile(iconName);
+            if (profile == null) return;
+            try
+            {
+                await ServerPayloadUpdater.UpdateAsync(profile, force: false, progress: null, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, $"Server payload auto update failed: {iconName}");
+            }
+        }
+
+        private static bool IsServerPayloadAutoUpdateEnabled(string iconName) =>
+            ServerPayloadUpdater.IsUpdateSupported(iconName) &&
+            ConfigHelper.Load().ServerPayloadAutoUpdateProfiles.Contains(iconName, StringComparer.OrdinalIgnoreCase);
+
+        private static string FormatInstallProgress(InstallProgressState state, long downloaded, long total)
+        {
+            string label;
+            if (state.HasFlag(InstallProgressState.Completed))
+                label = Localizer.GetRequiredString("App.Game.Install.Completed");
+            else if (state.HasFlag(InstallProgressState.Download))
+                label = FormatDownloadProgress(downloaded, total);
+            else if (state.HasFlag(InstallProgressState.Install))
+                label = Localizer.GetRequiredString("App.Game.Install.Installing");
+            else if (state.HasFlag(InstallProgressState.Updating))
+                label = Localizer.GetRequiredString("App.Game.Install.Updating");
+            else if (state.HasFlag(InstallProgressState.Verify))
+                label = Localizer.GetRequiredString("App.Game.Install.Verifying");
+            else if (state.HasFlag(InstallProgressState.Removing))
+                label = Localizer.GetRequiredString("App.Game.Install.Removing");
+            else
+                return null;
+
+            if ((state.HasFlag(InstallProgressState.Install) ||
+                 state.HasFlag(InstallProgressState.Updating) ||
+                 state.HasFlag(InstallProgressState.Verify)) &&
+                total > 0)
+            {
+                var p = FormatDownloadProgress(downloaded, total);
+                if (!string.IsNullOrWhiteSpace(p)) label = $"{label} {p}";
+            }
+
+            return label;
+        }
+
+        private static string FormatDownloadProgress(long downloaded, long total)
+        {
+            if (total <= 0) return null;
+            double pct = (double)downloaded / total * 100;
+            double dlMB = downloaded / 1048576.0;
+            double totMB = total / 1048576.0;
+            return $"{dlMB:F1} / {totMB:F1} MB ({pct:F0}%)";
+        }
+
+        private static bool IsCancellation(Exception ex) =>
+            ex is OperationCanceledException ||
+            (ex is AggregateException aex && aex.InnerExceptions.Any(IsCancellation));
+
+        private static bool IsEnglish() =>
+            AntdUI.Localization.CurrentLanguage.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+        private static void EmitProgress(
+            string iconName,
+            string kind,
+            string stage,
+            string message,
+            long downloaded = 0,
+            long total = 0,
+            double pct = 0,
+            bool done = false,
+            bool failed = false,
+            bool canceled = false)
+        {
+            OperationProgress?.Invoke(new OperationProgressEvent
+            {
+                IconName = iconName,
+                Kind = kind,
+                Stage = stage,
+                Message = message,
+                DownloadedBytes = downloaded,
+                TotalBytes = total,
+                ProgressPercent = pct,
+                Done = done,
+                Failed = failed,
+                Canceled = canceled
+            });
+        }
+    }
+}

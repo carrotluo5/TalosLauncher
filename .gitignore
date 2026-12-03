@@ -1,0 +1,22 @@
+# Build artifacts
+bin/
+obj/
+out/
+publish/
+.vs/
+*.user
+*.suo
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+src/TalosLauncher.Host/wwwroot/
+
+# Cloned third-party / upstream reference repos
+third_party/
+
+# Runtime artifacts
+logs/
+load/
+*.log
+*.bak
