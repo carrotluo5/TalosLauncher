@@ -1,40 +1,47 @@
 # TalosLauncher
 
-TalosLauncher 是面向《明日方舟》和《明日方舟：终末地》的 Windows 启动器。左侧管理区服，右侧集中呈现游戏封面、最新公告和启动操作。你可以在同一个窗口切换区服、选择账号、维护游戏和签到。
+TalosLauncher 是一款面向《明日方舟》与《明日方舟：终末地》的 Windows 第三方多区服启动器，致力于在一个简洁统一的桌面窗口内完成多区服管理、客户端维护、多账号切换、社区签到与角色状态查看。
 
-![TalosLauncher 主界面，左侧为区服栏，右侧展示游戏封面、资讯和启动按钮](docs/images/launcher-main.webp)
+[下载最新版本](https://github.com/carrotluo5/TalosLauncher/releases/latest) · [开发文档](docs/DEVELOPMENT.md) · [Apache-2.0 许可证](LICENSE) · [第三方声明](NOTICE)
 
-## 下载与安装
+![TalosLauncher 主界面](docs/images/launcher-main.webp)
 
-在 [GitHub Releases](https://github.com/carrotluo5/TalosLauncher/releases/latest) 下载最新的 `-win-x64-setup.exe` 安装包。需要 Windows 10 22H2 或更高版本，并安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)。
+## 软件介绍
 
-首次安装使用 `setup.exe`。已安装的用户可打开 **设置 → 关于项目 → 检查更新**。发现新版本后，选择 **下载、安装并重启**，启动器会从 GitHub 下载更新 ZIP，校验 SHA-256，再替换程序文件。更新会保留用户配置、日志和切服资源。
+### 支持的游戏与区服
 
-## 界面与功能亮点
+- **《明日方舟》**：官服、B服，以及插件支持的国际服、日服、韩服独立客户端。
+- **《明日方舟：终末地》**：官服、B服、国际服、Google Play、Steam（Steam 渠道支持独立目录直启，也可通过本地导入自备切服资源与其他区服共用目录切换）。
 
-- **双岛窗口与游戏主题**。区服侧栏和主画面各有独立布局。封面、主题强调色和资讯随区服切换，也可以为单个区服设置本地视频背景。
-- **拖拽管理区服**。在侧栏直接调整顺序，在区服管理中拖入新渠道或拖出移除入口。可点击的控件悬停时显示手形光标。
-- **账号与游戏维护**。为支持的区服备份账号并选择启动账号。启动区会显示下载或修复进度，支持的渠道可预下载、暂停和继续下载。共用安装目录的区服会同步下载状态。
-- **签到与游戏数据**。集中管理森空岛与 SKPORT 签到，查看支持区服的角色数据及本地游戏时长。
-- **配置迁移**。按需导入 Xel Launcher 的游戏配置、账号备份、游戏时长和切服资源。
+### 核心功能
 
-## 《明日方舟：终末地》Steam 渠道
+- **双岛视觉与主题联动**：采用区服侧栏与主舞台分离的双岛圆角窗口布局，封面、主题强调色与官方资讯随所选区服动态切换；支持为单个区服设置本地视频背景，并提供深色原生系统托盘右键菜单。
+- **自由管理区服与共用目录切服**：支持在侧栏与区服管理弹窗中拖拽排序、添加或移除渠道。同一游戏的不同区服可共用一份游戏客户端目录；内置三层切服资源引导，支持在线按需拉取或从本地目录导入切服资源（`load/`），并在共用目录切服启动前自动校验资源完整性。
+- **多账号备份与快速切换**：支持为支持的区服备份多组客户端登录会话、设置默认账号，并在每次启动前按需切换账号。
+- **客户端下载与维护**：集成游戏安装、版本更新、预下载、暂停/继续、文件校验修复与下载缓存清理能力，共用同一安装目录的区服自动同步下载与维护状态。
+- **社区签到与游戏数据**：集中管理森空岛与 SKPORT 签到，查看支持区服的角色实时状态，并自动记录本地游戏时长。
+- **配置迁移**：支持从 Xel Launcher 按需迁移游戏配置、账号备份、游戏时长与本地切服资源，且数据目录完全隔离，不会改动原有配置。
 
-1. 在 Steam 中安装游戏。右键游戏，选择 **管理 → 浏览本地文件**，找到包含 `Endfield.exe` 的游戏根目录。
-2. 在 TalosLauncher 左下角打开 **管理 / 排序游戏区服**，添加 **明日方舟：终末地（Steam）**。选中 Steam 入口，打开右下角 **更多操作 → 游戏设置与目录**，将 **游戏安装根目录** 设置为上一步的目录并保存。
-3. 若与其他区服共用安装目录，将与当前版本匹配的 Steam 切服资源放到 `TalosLauncher.exe` 同级的 `load\EndSteam`。已有资源目录也可在 **设置 → 切服资源 (load/) → 从本地目录导入** 中导入，选择包含 `EndSteam` 的父目录 `load`。
-4. 关闭正在运行的游戏，回到 TalosLauncher 的 Steam 入口点 **开始游戏**。共用目录切服时，TalosLauncher 会用本地资源替换游戏目录中的渠道文件，再运行 `Endfield.exe`。使用独立的 Steam 安装目录且未提供切服资源时，会直接尝试启动现有客户端。
+![区服管理与排序界面](docs/images/launcher-channels.webp)
 
-Steam 负责该渠道的下载、更新和文件完整性校验。Steam 切服资源需自备，`EndSteam` 中应包含 `gfsdk.dll`、`glextra.dll`、`glfoundation.dll`、`HGP.dll`、`steam_api64.dll` 和 `steam_appid.txt`。
+### 系统要求与获取方式
 
-![添加与排序游戏渠道界面，其中包含《明日方舟：终末地》Steam 入口](docs/images/launcher-channels.webp)
-
-## 开发文档
-
-构建、仓库结构、工程约束和发布流程见 [开发文档](docs/DEVELOPMENT.md)。
+- **运行环境**：Windows 10 22H2 或更高版本（x64），并安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download)。
+- **安装与更新**：前往 [GitHub Releases](https://github.com/carrotluo5/TalosLauncher/releases/latest) 下载最新的 `-win-x64-setup.exe` 安装包即可安装；已安装用户可在软件内打开 **设置 → 关于项目 → 检查更新** 在线拉取、校验 SHA-256 并平滑升级，升级过程会保留用户配置、日志与切服资源。
+- **构建与贡献**：仓库结构、工程约束、构建测试与发布流程请参阅 [开发文档](docs/DEVELOPMENT.md)。
 
 ## 许可证与致谢
 
-项目前端的视觉设计与交互参考鹰角官方启动器。
+### 开源许可证
 
-TalosLauncher 使用 Apache License 2.0。项目复用了 Xel Launcher 和 Hi3Helper.Plugin.Hypergryph 的部分代码和能力，第三方声明见 NOTICE。[LICENSE](LICENSE) · [NOTICE](NOTICE) · [Xel Launcher](https://github.com/lTinchl/Xel-Launcher) · [Hi3Helper.Plugin.Hypergryph](https://github.com/misaka10843/Hi3Helper.Plugin.Hypergryph)
+TalosLauncher 基于 [Apache License 2.0](LICENSE) 许可证开源。完整的第三方组件版权与许可说明请参阅 [NOTICE](NOTICE)。
+
+> 本项目为社区维护的第三方开源启动器，与鹰角网络（Hypergryph）及 GRYPHLINE 无官方关联。《明日方舟》《明日方舟：终末地》及其相关商标、美术素材与官方资讯版权均归原权利人所有。
+
+### 致谢
+
+- **[Xel Launcher](https://github.com/lTinchl/Xel-Launcher)**（Copyright 2025 lTinchl，Apache License 2.0）：本项目复用了其多区服切服方案、账号备份与切换、社区签到及数据面板等核心能力与实现参考。
+- **[Hi3Helper.Plugin.Hypergryph](https://github.com/misaka10843/Hi3Helper.Plugin.Hypergryph)**（Copyright 2025 Collapse Launcher / Misaka10843，MIT License）：提供《明日方舟》与《明日方舟：终末地》客户端下载、增量更新、预下载及文件完整性校验插件能力。
+- **Inno Setup 简体中文翻译**（由 Zhenghan Yang (Kira) 维护，源自 [jrsoftware/issrc `is-7_0_2`](https://github.com/jrsoftware/issrc/blob/is-7_0_2/Files/Languages/ChineseSimplified.isl)，Inno Setup License）：为本项目提供简体中文安装向导语言支持。
+- **鹰角官方启动器（Hypergryph Launcher）**：本项目前端界面的视觉风格与部分交互体验参考了鹰角官方启动器的设计。
+- **开源社区与技术栈**：感谢 .NET、WPF、Microsoft Edge WebView2、React、TypeScript、Tailwind CSS、Zustand、Framer Motion 等上游开源项目及其贡献者。
