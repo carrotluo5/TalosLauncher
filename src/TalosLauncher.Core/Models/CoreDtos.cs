@@ -58,6 +58,30 @@ namespace TalosLauncher.Core.Models
         public string Url { get; set; } = "";
         public string IconUrl { get; set; } = "";
         public bool BuiltIn { get; set; }
+        public bool IsEnabled { get; set; } = true;
+    }
+
+    public sealed class ToolCatalogStateDto
+    {
+        public string IconName { get; set; } = "";
+        public List<ToolLinkDto> ActiveTools { get; set; } = new();
+        public List<ToolLinkDto> BuiltInTools { get; set; } = new();
+        public List<ToolLinkDto> CustomTools { get; set; } = new();
+    }
+
+    public sealed class WebsiteIconProbeDto
+    {
+        public string NormalizedUrl { get; set; } = "";
+        public string SuggestedName { get; set; } = "";
+        public string IconUrl { get; set; } = "";
+        public string IconPath { get; set; } = "";
+        public string Source { get; set; } = "none"; // html-link | root-favicon | local | none
+    }
+
+    public sealed class ImportedToolIconDto
+    {
+        public string IconPath { get; set; } = "";
+        public string IconUrl { get; set; } = "";
     }
 
     public sealed class GameStatusDto

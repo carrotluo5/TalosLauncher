@@ -7,6 +7,9 @@ import type {
   GameStatusDto,
   ServerPayloadInfoDto,
   SignProviderStateDto,
+  ToolCatalogStateDto,
+  ToolLinkDto,
+  WebsiteIconProbeDto,
 } from './types';
 
 export class RpcError extends Error {
@@ -333,6 +336,76 @@ const MOCK_CHANNEL_CATALOG: Omit<GameChannelDto, 'isConfigured'>[] = [
   },
 ];
 
+function getMockBuiltInTools(iconName: string): ToolLinkDto[] {
+  if (iconName === 'GlobalEndfield' || iconName === 'PlayEndfield' || iconName === 'SteamEndfield') {
+    return [
+      { id: 'endfieldtools', name: 'Endfield Tools', url: 'https://endfieldtools.dev/', iconUrl: '', builtIn: true, isEnabled: true },
+    ];
+  }
+  if (iconName.includes('Endfield')) {
+    return [
+      { id: 'ef-yituliu', name: '终末地一图流', url: 'https://ef.yituliu.cn/', iconUrl: '', builtIn: true, isEnabled: true },
+      { id: 'warfarin', name: 'Warfarin Wiki', url: 'https://warfarin.wiki', iconUrl: '', builtIn: true, isEnabled: true },
+    ];
+  }
+  return [
+    { id: 'arkntools', name: 'Arkntools', url: 'https://arkntools.app', iconUrl: '', builtIn: true, isEnabled: true },
+    { id: 'prts', name: 'PRTS Wiki', url: 'https://prts.wiki', iconUrl: '', builtIn: true, isEnabled: true },
+    { id: 'ark-yituliu', name: '一图流', url: 'https://ark.yituliu.cn', iconUrl: '', builtIn: true, isEnabled: true },
+    { id: 'ark-penguin-stats', name: '企鹅物流', url: 'https://penguin-stats.cn/', iconUrl: '', builtIn: true, isEnabled: true },
+    { id: 'ark-lubiao', name: '路标档案馆', url: 'https://www.lubiao.wiki/', iconUrl: '', builtIn: true, isEnabled: true },
+  ];
+}
+
+const mockHiddenToolIds: Record<string, string[]> = {};
+const mockCustomTools: Record<string, ToolLinkDto[]> = {};
+const mockToolOrders: Record<string, string[]> = {};
+
+function getMockToolCatalogState(iconName: string): ToolCatalogStateDto {
+  const presets = getMockBuiltInTools(iconName);
+  const hidden = new Set(mockHiddenToolIds[iconName] ?? []);
+  const customTools = (mockCustomTools[iconName] ?? []).map((t) => ({ ...t }));
+  const builtInTools = presets.map((t) => ({ ...t, isEnabled: !hidden.has(t.id) }));
+
+  const canonicalActive = [
+    ...builtInTools.filter((t) => t.isEnabled).map((t) => ({ ...t })),
+    ...customTools.map((t) => ({ ...t, isEnabled: true })),
+  ];
+  const order = mockToolOrders[iconName] ?? [];
+  const activeTools =
+    order.length === 0
+      ? canonicalActive
+      : [...canonicalActive].sort((a, b) => {
+          const ai = order.indexOf(a.id);
+          const bi = order.indexOf(b.id);
+          return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+        });
+
+  return {
+    iconName,
+    activeTools,
+    builtInTools,
+    customTools,
+  };
+}
+
+function syncMockGameTools(): void {
+  mockGames = mockGames.map((g) => ({
+    ...g,
+    tools: getMockToolCatalogState(g.iconName).activeTools,
+  }));
+}
+
+function buildMockSvgIconDataUrl(label: string, color = '#22D3EE'): string {
+  const ch = (label || 'T').trim().slice(0, 1).toUpperCase();
+  return (
+    'data:image/svg+xml;utf8,' +
+    encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${color}"/><text x="32" y="42" text-anchor="middle" font-family="sans-serif" font-size="30" font-weight="800" fill="#0B0F17">${ch}</text></svg>`,
+    )
+  );
+}
+
 function createMockGameItem(ch: Omit<GameChannelDto, 'isConfigured'>): GameItemDto {
   const isEndfield = ch.family === 'Endfield';
   return {
@@ -358,15 +431,7 @@ function createMockGameItem(ch: Omit<GameChannelDto, 'isConfigured'>): GameItemD
     fallbackCoverUrl: ch.fallbackCoverUrl,
     roundIconCorners: ch.roundIconCorners,
     playtimeText: isEndfield ? '本周 6.8 小时 · 总计 128.4 小时' : '本周 4.2 小时 · 总计 542.0 小时',
-    tools: isEndfield
-      ? [
-          { id: 'ef-yituliu', name: '终末地一图流', url: 'https://ef.yituliu.cn/', iconUrl: '', builtIn: true },
-          { id: 'warfarin', name: 'Warfarin Wiki', url: 'https://warfarin.wiki', iconUrl: '', builtIn: true },
-        ]
-      : [
-          { id: 'prts', name: 'PRTS Wiki', url: 'https://prts.wiki', iconUrl: '', builtIn: true },
-          { id: 'yituliu', name: '方舟一图流', url: 'https://ark.yituliu.cn/', iconUrl: '', builtIn: true },
-        ],
+    tools: getMockToolCatalogState(ch.iconName).activeTools,
   };
 }
 
@@ -596,7 +661,7 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
         customVideoBgPaths: {},
         selectedIconName: 'Endfield',
         isElevated: false,
-        appVersion: '0.2.1',
+        appVersion: '0.2.2',
         configDir: 'C:\\Users\\Preview\\AppData\\Local\\TalosLauncher',
         payloadDir: 'D:\\TalosLauncher\\load',
         logsDir: 'D:\\TalosLauncher\\logs',
@@ -657,6 +722,113 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
       (a, b) => (rank.get(a.iconName) ?? 999) - (rank.get(b.iconName) ?? 999),
     );
     return [...mockGames];
+  }
+
+  if (method === 'tools.getState') {
+    return getMockToolCatalogState((params?.iconName as string) || 'Endfield');
+  }
+  if (method === 'tools.probeWebsite') {
+    const raw = String(params?.url ?? '').trim();
+    const withScheme = raw.includes('://') ? raw : `https://${raw}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(withScheme);
+    } catch {
+      throw new Error('网站地址格式无效，请确认使用 http:// 或 https:// 协议。');
+    }
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const probe: WebsiteIconProbeDto = {
+      normalizedUrl: parsed.href,
+      suggestedName: host.split('.')[0]?.toUpperCase() || host,
+      iconUrl: buildMockSvgIconDataUrl(host, '#38BDF8'),
+      iconPath: '',
+      source: 'html-link',
+    };
+    return probe;
+  }
+  if (method === 'tools.importIcon') {
+    return {
+      iconPath: String(params?.filePath ?? ''),
+      iconUrl: buildMockSvgIconDataUrl('L', '#FACC15'),
+    };
+  }
+  if (method === 'tools.addBuiltIn') {
+    const iconName = String(params?.iconName ?? 'Endfield');
+    const toolId = String(params?.toolId ?? '');
+    const insertIndex = typeof params?.insertIndex === 'number' ? params.insertIndex : undefined;
+    const currentIds = getMockToolCatalogState(iconName)
+      .activeTools.map((t) => t.id)
+      .filter((id) => id !== toolId);
+    mockHiddenToolIds[iconName] = (mockHiddenToolIds[iconName] ?? []).filter((id) => id !== toolId);
+    const slot = insertIndex !== undefined ? Math.max(0, Math.min(currentIds.length, insertIndex)) : currentIds.length;
+    currentIds.splice(slot, 0, toolId);
+    mockToolOrders[iconName] = currentIds;
+    syncMockGameTools();
+    return { state: getMockToolCatalogState(iconName), games: [...mockGames] };
+  }
+  if (method === 'tools.addCustom') {
+    const iconName = String(params?.iconName ?? 'Endfield');
+    const name = String(params?.name ?? '').trim();
+    const url = String(params?.url ?? '').trim();
+    const normalizedUrl = url.includes('://') ? url : `https://${url}`;
+    const insertIndex = typeof params?.insertIndex === 'number' ? params.insertIndex : undefined;
+    if (!name) throw new Error('请输入工具名称。');
+    const newId = `custom_${Date.now().toString(36)}`;
+    const iconUrl = buildMockSvgIconDataUrl(name, '#34D399');
+    const existing = mockCustomTools[iconName] ?? [];
+    mockCustomTools[iconName] = [...existing, { id: newId, name, url: normalizedUrl, iconUrl, builtIn: false, isEnabled: true }];
+    const currentIds = getMockToolCatalogState(iconName)
+      .activeTools.map((t) => t.id)
+      .filter((id) => id !== newId);
+    const slot = insertIndex !== undefined ? Math.max(0, Math.min(currentIds.length, insertIndex)) : currentIds.length;
+    currentIds.splice(slot, 0, newId);
+    mockToolOrders[iconName] = currentIds;
+    syncMockGameTools();
+    return { state: getMockToolCatalogState(iconName), games: [...mockGames] };
+  }
+  if (method === 'tools.remove') {
+    const iconName = String(params?.iconName ?? 'Endfield');
+    const toolId = String(params?.toolId ?? '');
+    const isBuiltIn = getMockBuiltInTools(iconName).some((t) => t.id === toolId);
+    if (isBuiltIn) {
+      mockHiddenToolIds[iconName] = Array.from(new Set([...(mockHiddenToolIds[iconName] ?? []), toolId]));
+    } else {
+      mockCustomTools[iconName] = (mockCustomTools[iconName] ?? []).filter((t) => t.id !== toolId);
+    }
+    mockToolOrders[iconName] = (mockToolOrders[iconName] ?? []).filter((id) => id !== toolId);
+    syncMockGameTools();
+    return { state: getMockToolCatalogState(iconName), games: [...mockGames] };
+  }
+  if (method === 'tools.reorder') {
+    const iconName = String(params?.iconName ?? 'Endfield');
+    const toolIds = Array.isArray(params?.toolIds) ? (params.toolIds as string[]) : [];
+    const activeIds = getMockToolCatalogState(iconName).activeTools.map((t) => t.id);
+    const filtered = toolIds.filter((id) => activeIds.includes(id));
+    for (const id of activeIds) {
+      if (!filtered.includes(id)) filtered.push(id);
+    }
+    mockToolOrders[iconName] = filtered;
+    syncMockGameTools();
+    return { state: getMockToolCatalogState(iconName), games: [...mockGames] };
+  }
+  if (method === 'tools.refreshCustomIcon') {
+    const iconName = String(params?.iconName ?? 'Endfield');
+    const toolId = String(params?.toolId ?? '');
+    mockCustomTools[iconName] = (mockCustomTools[iconName] ?? []).map((t) =>
+      t.id === toolId ? { ...t, iconUrl: buildMockSvgIconDataUrl(t.name, '#60A5FA') } : t,
+    );
+    syncMockGameTools();
+    return { state: getMockToolCatalogState(iconName), games: [...mockGames] };
+  }
+  if (method === 'tools.reset') {
+    const iconName = String(params?.iconName ?? 'Endfield');
+    delete mockHiddenToolIds[iconName];
+    delete mockToolOrders[iconName];
+    syncMockGameTools();
+    return { state: getMockToolCatalogState(iconName), games: [...mockGames] };
+  }
+  if (method === 'dialog.pickImageFile') {
+    return '';
   }
 
   if (method === 'games.getStatus' || method === 'games.refreshStatus') {

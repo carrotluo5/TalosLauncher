@@ -26,6 +26,32 @@ export interface ToolLinkDto {
   url: string;
   iconUrl: string;
   builtIn: boolean;
+  isEnabled?: boolean;
+}
+
+export interface ToolCatalogStateDto {
+  iconName: string;
+  activeTools: ToolLinkDto[];
+  builtInTools: ToolLinkDto[];
+  customTools: ToolLinkDto[];
+}
+
+export interface ToolMutationResultDto {
+  state: ToolCatalogStateDto;
+  games: GameItemDto[];
+}
+
+export interface WebsiteIconProbeDto {
+  normalizedUrl: string;
+  suggestedName: string;
+  iconUrl: string;
+  iconPath: string;
+  source: 'html-link' | 'root-favicon' | 'local' | 'none';
+}
+
+export interface ImportedToolIconDto {
+  iconPath: string;
+  iconUrl: string;
 }
 
 export interface GameItemDto {

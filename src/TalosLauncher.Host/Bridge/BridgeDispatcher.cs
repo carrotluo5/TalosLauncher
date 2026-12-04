@@ -302,6 +302,12 @@ namespace TalosLauncher.Host.Bridge
                     return await _window.Dispatcher.InvokeAsync(() => _window.PickVideoFile(title));
                 }
 
+                case "dialog.pickImageFile":
+                {
+                    var title = GetString(args, "title");
+                    return await _window.Dispatcher.InvokeAsync(() => _window.PickImageFile(title));
+                }
+
                 case "games.list":
                     return GameCatalogService.ListConfiguredGames();
 
@@ -392,6 +398,72 @@ namespace TalosLauncher.Host.Bridge
 
                 case "games.clearCache":
                     return GameLifecycleService.ClearDownloadCache(RequireString(args, "iconName"));
+
+                case "tools.getState":
+                    return ToolCatalogService.GetState(RequireString(args, "iconName"));
+
+                case "tools.probeWebsite":
+                    return await WebsiteIconService.ProbeWebsiteAsync(RequireString(args, "url")).ConfigureAwait(false);
+
+                case "tools.importIcon":
+                    return WebsiteIconService.ImportLocalIcon(RequireString(args, "filePath"));
+
+                case "tools.addBuiltIn":
+                    return new
+                    {
+                        state = ToolCatalogService.AddBuiltInTool(
+                            RequireString(args, "iconName"),
+                            RequireString(args, "toolId"),
+                            GetInt(args, "insertIndex")),
+                        games = GameCatalogService.ListConfiguredGames()
+                    };
+
+                case "tools.addCustom":
+                    return new
+                    {
+                        state = await ToolCatalogService.AddCustomToolAsync(
+                            RequireString(args, "iconName"),
+                            RequireString(args, "name"),
+                            RequireString(args, "url"),
+                            GetString(args, "localIconPath"),
+                            GetString(args, "preFetchedIconPath"),
+                            GetInt(args, "insertIndex")).ConfigureAwait(false),
+                        games = GameCatalogService.ListConfiguredGames()
+                    };
+
+                case "tools.remove":
+                    return new
+                    {
+                        state = ToolCatalogService.RemoveTool(
+                            RequireString(args, "iconName"),
+                            RequireString(args, "toolId")),
+                        games = GameCatalogService.ListConfiguredGames()
+                    };
+
+                case "tools.reorder":
+                    return new
+                    {
+                        state = ToolCatalogService.ReorderTools(
+                            RequireString(args, "iconName"),
+                            GetStringList(args, "toolIds")),
+                        games = GameCatalogService.ListConfiguredGames()
+                    };
+
+                case "tools.refreshCustomIcon":
+                    return new
+                    {
+                        state = await ToolCatalogService.RefreshCustomToolIconAsync(
+                            RequireString(args, "iconName"),
+                            RequireString(args, "toolId")).ConfigureAwait(false),
+                        games = GameCatalogService.ListConfiguredGames()
+                    };
+
+                case "tools.reset":
+                    return new
+                    {
+                        state = ToolCatalogService.ResetTools(RequireString(args, "iconName")),
+                        games = GameCatalogService.ListConfiguredGames()
+                    };
 
                 case "media.getCached":
                     return GameMediaService.GetCachedMedia(RequireString(args, "iconName"));

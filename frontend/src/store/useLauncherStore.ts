@@ -10,6 +10,7 @@ import type {
   GameItemDto,
   GameMediaDto,
   GameStatusDto,
+  ImportedToolIconDto,
   ImportLegacyOptions,
   ImportLegacyResultDto,
   LegacyDetectionDto,
@@ -24,6 +25,9 @@ import type {
   SkylandQrLoginDto,
   SkylandQrPollDto,
   ToastMessage,
+  ToolCatalogStateDto,
+  ToolMutationResultDto,
+  WebsiteIconProbeDto,
   WindowStateDto,
 } from '../bridge/types';
 import { applyThemeCssVars, resolveThemeTokens } from '../theme/gameThemes';
@@ -31,6 +35,7 @@ import { applyThemeCssVars, resolveThemeTokens } from '../theme/gameThemes';
 export type ModalKind =
   | null
   | 'addGame'
+  | 'manageTools'
   | 'accounts'
   | 'gameSettings'
   | 'globalSettings'
@@ -77,6 +82,7 @@ interface LauncherState {
   media: Record<string, GameMediaDto>;
   accounts: Record<string, AccountStateDto>;
   dashboards: Record<string, GameDashboardDto>;
+  toolStates: Record<string, ToolCatalogStateDto>;
   skylandState: SignProviderStateDto | null;
   skportState: SignProviderStateDto | null;
   signBusy: Record<SignProvider, boolean>;
@@ -108,6 +114,24 @@ interface LauncherState {
   addGame: (iconName: string) => Promise<void>;
   removeGame: (iconName: string) => Promise<void>;
   reorderGames: (iconNames: string[]) => Promise<void>;
+  loadToolState: (iconName: string) => Promise<ToolCatalogStateDto | null>;
+  probeToolWebsite: (url: string) => Promise<WebsiteIconProbeDto>;
+  importToolIcon: (filePath: string) => Promise<ImportedToolIconDto>;
+  addBuiltInTool: (iconName: string, toolId: string, insertIndex?: number) => Promise<void>;
+  addCustomTool: (
+    iconName: string,
+    payload: {
+      name: string;
+      url: string;
+      localIconPath?: string;
+      preFetchedIconPath?: string;
+      insertIndex?: number;
+    },
+  ) => Promise<void>;
+  removeTool: (iconName: string, toolId: string) => Promise<void>;
+  reorderTools: (iconName: string, toolIds: string[]) => Promise<void>;
+  refreshCustomToolIcon: (iconName: string, toolId: string) => Promise<void>;
+  resetTools: (iconName: string) => Promise<void>;
   updateGameSettings: (
     iconName: string,
     patch: {
@@ -273,6 +297,34 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     });
   }
 
+  async function applyToolMutation(
+    iconName: string,
+    method: string,
+    params: Record<string, unknown>,
+    options?: {
+      successMessage?: string;
+      throwOnError?: boolean;
+      errorToastKind?: 'error' | 'warn';
+    },
+  ) {
+    try {
+      const res = await rpc<ToolMutationResultDto>(method, { iconName, ...params });
+      set((s) => ({
+        toolStates: { ...s.toolStates, [iconName]: res.state },
+        games: res.games,
+      }));
+      if (options?.successMessage) {
+        get().pushToast('success', options.successMessage);
+      }
+    } catch (err) {
+      if (options?.throwOnError) throw err;
+      get().pushToast(
+        options?.errorToastKind ?? 'error',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
   return {
     booted: false,
     bootError: '',
@@ -286,6 +338,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     media: {},
     accounts: {},
     dashboards: {},
+    toolStates: {},
     skylandState: null,
     skportState: null,
     signBusy: { skyland: false, skport: false },
@@ -559,6 +612,55 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       const games = await rpc<GameItemDto[]>('games.reorder', { iconNames });
       set({ games });
     },
+
+    loadToolState: async (iconName) => {
+      if (!iconName) return null;
+      try {
+        const state = await rpc<ToolCatalogStateDto>('tools.getState', { iconName });
+        set((s) => ({
+          toolStates: { ...s.toolStates, [iconName]: state },
+        }));
+        return state;
+      } catch (err) {
+        get().pushToast('error', err instanceof Error ? err.message : String(err));
+        return null;
+      }
+    },
+
+    probeToolWebsite: async (url) => rpc<WebsiteIconProbeDto>('tools.probeWebsite', { url }),
+
+    importToolIcon: async (filePath) => rpc<ImportedToolIconDto>('tools.importIcon', { filePath }),
+
+    addBuiltInTool: async (iconName, toolId, insertIndex) =>
+      applyToolMutation(
+        iconName,
+        'tools.addBuiltIn',
+        { toolId, ...(insertIndex !== undefined ? { insertIndex } : {}) },
+        { successMessage: '已添加工具至右侧栏' },
+      ),
+
+    addCustomTool: async (iconName, payload) =>
+      applyToolMutation(iconName, 'tools.addCustom', payload, {
+        successMessage: `已添加「${payload.name}」`,
+        throwOnError: true,
+      }),
+
+    removeTool: async (iconName, toolId) =>
+      applyToolMutation(iconName, 'tools.remove', { toolId }),
+
+    reorderTools: async (iconName, toolIds) =>
+      applyToolMutation(iconName, 'tools.reorder', { toolIds }),
+
+    refreshCustomToolIcon: async (iconName, toolId) =>
+      applyToolMutation(
+        iconName,
+        'tools.refreshCustomIcon',
+        { toolId },
+        { successMessage: '已重新识别网站图标', errorToastKind: 'warn' },
+      ),
+
+    resetTools: async (iconName) =>
+      applyToolMutation(iconName, 'tools.reset', {}, { successMessage: '已恢复默认工具与顺位' }),
 
     updateGameSettings: async (iconName, patch) => {
       await rpc('games.updateSettings', { iconName, ...patch });

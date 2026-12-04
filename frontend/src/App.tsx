@@ -13,6 +13,7 @@ import { AccountManagerModal } from './components/modals/AccountManagerModal';
 import { AddGameModal } from './components/modals/AddGameModal';
 import { GameSettingsModal } from './components/modals/GameSettingsModal';
 import { GlobalSettingsModal } from './components/modals/GlobalSettingsModal';
+import { ManageToolsModal } from './components/modals/ManageToolsModal';
 import { MigrationBannerModal } from './components/modals/MigrationBannerModal';
 import { MissingPayloadModal } from './components/modals/MissingPayloadModal';
 import { PayloadOnboardingModal } from './components/modals/PayloadOnboardingModal';
@@ -111,6 +112,7 @@ export default function App() {
 
       <AnimatePresence>
         {modal === 'addGame' && <AddGameModal key="addGame" />}
+        {modal === 'manageTools' && <ManageToolsModal key="manageTools" />}
         {modal === 'accounts' && <AccountManagerModal key="accounts" />}
         {modal === 'gameSettings' && <GameSettingsModal key="gameSettings" />}
         {modal === 'globalSettings' && (

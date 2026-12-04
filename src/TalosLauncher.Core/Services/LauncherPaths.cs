@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.CompilerServices;
+using XelLauncher.Helpers;
 
 namespace TalosLauncher.Core.Services
 {
@@ -30,6 +31,8 @@ namespace TalosLauncher.Core.Services
         public static string WebView2UserDataDir => Path.Combine(DefaultConfigDir, "WebView2");
 
         public static string CustomMediaDir => Path.Combine(DefaultConfigDir, "CustomMedia");
+
+        public static string CustomToolIconsDir => ConfigHelper.CustomToolIconDir;
 
         public static string GameCoversDir => Path.Combine(DefaultConfigDir, "GameCovers");
 

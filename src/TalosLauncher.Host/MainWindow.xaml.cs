@@ -71,6 +71,7 @@ namespace TalosLauncher.Host
                 Directory.CreateDirectory(LauncherPaths.WebView2UserDataDir);
                 Directory.CreateDirectory(LauncherPaths.GameCoversDir);
                 Directory.CreateDirectory(LauncherPaths.CustomMediaDir);
+                Directory.CreateDirectory(LauncherPaths.CustomToolIconsDir);
 
                 var wwwrootDir = Path.Combine(AppContext.BaseDirectory, "wwwroot");
                 Directory.CreateDirectory(wwwrootDir);
@@ -109,6 +110,10 @@ namespace TalosLauncher.Host
                 core.SetVirtualHostNameToFolderMapping(
                     "media.talos.local",
                     LauncherPaths.CustomMediaDir,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                core.SetVirtualHostNameToFolderMapping(
+                    "toolicons.talos.local",
+                    LauncherPaths.CustomToolIconsDir,
                     CoreWebView2HostResourceAccessKind.Allow);
 
                 var devUrl = Environment.GetEnvironmentVariable("TALOS_DEV_URL");
@@ -274,6 +279,17 @@ namespace TalosLauncher.Host
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
+        public string PickImageFile(string title)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? "选择工具图标" : title,
+                Filter = "图片与图标 (*.png;*.jpg;*.jpeg;*.webp;*.ico;*.svg)|*.png;*.jpg;*.jpeg;*.webp;*.ico;*.svg|所有文件 (*.*)|*.*",
+                Multiselect = false
+            };
+            return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+        }
+
         public void RequestClose(bool force)
         {
             if (force)
@@ -382,7 +398,7 @@ namespace TalosLauncher.Host
             }
 
             var isMainVisible = IsVisible && WindowState != WindowState.Minimized;
-            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.1";
+            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.2";
             _trayMenu.ShowNearCursor(isMainVisible, appVersion, _isElevated);
         }
 

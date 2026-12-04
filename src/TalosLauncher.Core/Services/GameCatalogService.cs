@@ -43,6 +43,7 @@ namespace TalosLauncher.Core.Services
         public static List<GameItemDto> ListConfiguredGames()
         {
             var cfg = ConfigHelper.Load();
+            var prefs = TalosUiPreferences.Load();
             var games = cfg.Games ?? new List<GameEntry>();
             var list = new List<GameItemDto>(games.Count);
 
@@ -81,7 +82,7 @@ namespace TalosLauncher.Core.Services
                     FallbackCoverUrl = GetFallbackCoverUrl(family),
                     RoundIconCorners = ch?.RoundIconCorners ?? false,
                     PlaytimeText = GamePlaytime.GetText(gameId),
-                    Tools = BuildToolsForGame(ch?.IconName ?? entry.IconName, family, cfg)
+                    Tools = ToolCatalogService.GetActiveTools(ch?.IconName ?? entry.IconName, family, cfg, prefs)
                 });
             }
 
@@ -253,46 +254,5 @@ namespace TalosLauncher.Core.Services
             family == GameFamily.Endfield
                 ? "https://icons.talos.local/End.jpg"
                 : "https://icons.talos.local/Arknights.jpg";
-
-        private static List<ToolLinkDto> BuildToolsForGame(string iconName, GameFamily family, AppConfig cfg)
-        {
-            var tools = new List<ToolLinkDto>();
-
-            if (family == GameFamily.Arknights)
-            {
-                tools.Add(new ToolLinkDto { Id = "arkntools", Name = "Arkntools", Url = "https://arkntools.app", IconUrl = BuildIconUrl("Arknights_Toolbox.ico"), BuiltIn = true });
-                tools.Add(new ToolLinkDto { Id = "prts", Name = "PRTS Wiki", Url = "https://prts.wiki", IconUrl = BuildIconUrl("PRTS_WIKI.ico"), BuiltIn = true });
-                tools.Add(new ToolLinkDto { Id = "ark-yituliu", Name = "一图流", Url = "https://ark.yituliu.cn", IconUrl = BuildIconUrl("Arknights_Yituliu.ico"), BuiltIn = true });
-            }
-            else if (iconName is "GlobalEndfield" or "PlayEndfield" or "SteamEndfield")
-            {
-                tools.Add(new ToolLinkDto { Id = "endfieldtools", Name = "Endfield Tools", Url = "https://endfieldtools.dev/", IconUrl = BuildIconUrl("endfieldtools.ico"), BuiltIn = true });
-            }
-            else
-            {
-                tools.Add(new ToolLinkDto { Id = "ef-yituliu", Name = "终末地一图流", Url = "https://ef.yituliu.cn/", IconUrl = BuildIconUrl("End_Yituliu.ico"), BuiltIn = true });
-                tools.Add(new ToolLinkDto { Id = "warfarin", Name = "Warfarin Wiki", Url = "https://warfarin.wiki", IconUrl = BuildIconUrl("warfarin.ico"), BuiltIn = true });
-            }
-
-            if (cfg.CustomToolLinks != null &&
-                cfg.CustomToolLinks.TryGetValue(iconName, out var customList) &&
-                customList != null)
-            {
-                foreach (var c in customList)
-                {
-                    if (string.IsNullOrWhiteSpace(c?.Url)) continue;
-                    tools.Add(new ToolLinkDto
-                    {
-                        Id = string.IsNullOrWhiteSpace(c.Id) ? Guid.NewGuid().ToString("N") : c.Id,
-                        Name = c.Name ?? "Tool",
-                        Url = c.Url,
-                        IconUrl = "",
-                        BuiltIn = false
-                    });
-                }
-            }
-
-            return tools;
-        }
     }
 }

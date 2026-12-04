@@ -44,7 +44,7 @@ Do **not** apply CSS `backdrop-filter: blur(...)` to `.hg-glass` or `.hg-glass-b
 - **Never use HTML5 `draggable` / `onDragStart` / `onDrop`** for launcher reordering or channel management. `WebView2CompositionControl` OS graphics capture routes synthetic pointer events where HTML5 `drop` fails reliably.
 - Use **Pointer Events** (`onPointerDown` + `window` `pointermove` / `pointerup` / `pointercancel`, `5px` activation threshold, `draggable={false}`, `select-none touch-none`) as implemented in `AddGameModal.tsx` and `GameSidebar.tsx`.
 - **Every `position: fixed` drag ghost or context menu inside a modal or blurred/transformed ancestor MUST use `createPortal(..., document.body)`** (`react-dom`). CSS `transform` or `backdrop-filter` creates a new containing block that shifts non-portaled `fixed` children down-right by the ancestor's viewport offset.
-- **Drag preview and drop coordinates**. The sidebar and add-channel dialog clamp the drag preview inside their island and use the raw pointer position for drop decisions. Both track the active pointer and cancel the drag on window blur, pointer cancellation, or lost pointer capture.
+- **Drag preview and drop coordinates**. Channel and quick-tool drag-and-drop sorting live exclusively inside their secondary modals (`AddGameModal` and `ManageToolsModal`) rather than on the main screen (`GameSidebar` and `QuickToolRail`). Both modals clamp the drag preview inside the Main Stage Island and use the raw pointer position for drop decisions, tracking the active pointer and canceling on window blur, pointer cancellation, or lost pointer capture.
 
 ### 1.6 Data Isolation, Reproducible Third-Party Patching & Lifecycle Guards
 - **Config isolation**: `src/TalosLauncher.Core/Services/LauncherPaths.cs` uses `[ModuleInitializer]` (`EnsureIsolatedConfigDir`) and `Program.Main` explicitly sets `XELLAUNCHER_CONFIG_DIR` to `%LocalAppData%\TalosLauncher` before calling any upstream helper. **Never** write to or mutate `%LocalAppData%\XelLauncher`.
@@ -80,9 +80,9 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
     store/useLauncherStore.ts          # Zustand state & bridge event wiring
     theme/gameThemes.ts                # Per-game CSS variable tokens
     components/
-      GameSidebar.tsx                  # Left 94px Island, 60px icon tiles, pointer drag & Main-Stage context menu
+      GameSidebar.tsx                  # Left 94px Island, 60px icon tiles & Main-Stage context menu (no main-screen drag)
       TitleBar.tsx                     # 36px top bar pills/buttons (channel, account/data, payloads, settings, min, close)
-      QuickToolRail.tsx                # Translucent blurred right-side quick action island
+      QuickToolRail.tsx                # Translucent blurred right-side quick action island (+ ManageToolsModal trigger above divider)
       NoticePanel.tsx                  # Split notice carousel (sliding animation) + tab panel (no scrollbar)
       LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair pill + speed badge
       GameDataPanel.tsx                # Compact 36px playtime pill and Skland role metrics
@@ -92,6 +92,7 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
       modals/
         ModalShell.tsx                 # Synchronized framer-motion backdrop + card shell
         AddGameModal.tsx               # Compact 92px icon-only left dock + pointer DnD (add/reorder/remove)
+        ManageToolsModal.tsx           # Per-channel right-rail tool dock + custom site/icon probe + pointer DnD
         GameSettingsModal.tsx          # Per-channel root path, account switch, custom args, video bg
         GlobalSettingsModal.tsx        # General, server payloads (load/), Xel migration, theme, logs, about
         AccountManagerModal.tsx        # Saved multi-account switching per channel
@@ -111,7 +112,8 @@ src/
     Services/                          # AccountService, CoreBootstrap, DashboardService, GameCatalogService,
                                        # GameLifecycleService, GameMediaService, GameStatusService,
                                        # LauncherPaths, ServerPayloadService, SettingsService, SignService,
-                                       # TalosUiPreferences, XelMigrationService, AppUpdateService / package / worker
+                                       # TalosUiPreferences, ToolCatalogService, WebsiteIconService,
+                                       # XelMigrationService, AppUpdateService / package / worker
     Models/CoreDtos.cs                 # Serialized DTO contracts shared over RPC
     Shims/                             # AntdUiLocalizationShim, HypergryphPluginCompatShim, ImageSharpCompatShim (MIT SkiaSharp)
     Upstream/                          # Synced Xel-Launcher Helpers, Models, Resources
@@ -130,12 +132,13 @@ third_party/
 - `https://covers.talos.local` -> `%LocalAppData%\TalosLauncher\GameCovers`
 - `https://icons.talos.local` -> `<AppBaseDir>/Resources/Icon`
 - `https://media.talos.local` -> `%LocalAppData%\TalosLauncher\CustomMedia`
+- `https://toolicons.talos.local` -> `%LocalAppData%\TalosLauncher\CustomToolIcons`
 - Dev override: `TALOS_DEV_URL` (e.g. `http://127.0.0.1:5173`)
 
 ### Verified RPC Methods (`frontend -> host`)
-- **App / Window / Dialog**: `app.getBootState`, `app.openExternal`, `window.startDrag`, `window.minimize`, `window.toggleMaximize`, `window.close`, `window.getState`, `window.setOverlayMode`, `window.relaunchAsAdmin`, `dialog.pickFolder`, `dialog.pickVideoFile`
+- **App / Window / Dialog**: `app.getBootState`, `app.openExternal`, `window.startDrag`, `window.minimize`, `window.toggleMaximize`, `window.close`, `window.getState`, `window.setOverlayMode`, `window.relaunchAsAdmin`, `dialog.pickFolder`, `dialog.pickVideoFile`, `dialog.pickImageFile`
 - **App updates**. `app.checkUpdate` checks GitHub Releases, `app.prepareUpdate` downloads and checks the package, and `app.installUpdate` starts installation of the prepared package.
-- **Games & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
+- **Games, Tools & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `tools.getState`, `tools.probeWebsite`, `tools.importIcon`, `tools.addBuiltIn`, `tools.addCustom`, `tools.remove`, `tools.reorder`, `tools.refreshCustomIcon`, `tools.reset`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
 - **Accounts**: `accounts.getState`, `accounts.add`, `accounts.backup`, `accounts.switch`, `accounts.setDefault`, `accounts.setEnabled`, `accounts.rename`, `accounts.delete`, `accounts.reorder`
 - **Payloads / Migration / Settings / Logs**: `payloads.list`, `payloads.setAutoUpdate`, `payloads.update`, `payloads.cancel`, `payloads.importFromDir`, `migration.detect`, `migration.dismiss`, `migration.import`, `settings.get`, `settings.update`, `settings.openDir`, `logs.get`
 - **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
@@ -218,7 +221,8 @@ Key UI test hooks exposed in React (`frontend/src`):
 - `[data-testid="sidebar-manage-games"]`: opens `AddGameModal`
 - `[data-testid="playtime-pill"]`: top-right `36px` uniform playtime pill
 - `[data-testid="addgame-left-dock"]`, `[data-testid="dock-item-<iconName>"]`, `[data-testid="channel-card-<iconName>"]`
-- `[data-testid="addgame-drag-ghost"]`, `[data-testid="sidebar-drag-ghost"]` (portaled to `document.body`, visually clamped to island bounds)
+- `[data-testid="addgame-drag-ghost"]`, `[data-testid="tools-drag-ghost"]` (portaled to `document.body`, visually clamped to Main Stage Island bounds)
+- `[data-testid="quick-tool-manage-btn"]`, `[data-testid="tools-left-dock"]`, `[data-testid="tool-dock-item-<id>"]`, `[data-testid="built-in-tool-card-<id>"]`, `[data-testid="custom-tool-url-input"]`, `[data-testid="add-custom-tool-btn"]`
 - `[data-testid="account-switcher-btn"]`, `[data-testid="account-option-<id>"]` (per-channel `selectedAccountIds`)
 - `[data-testid="payload-prompt-pill"]`, `[data-testid="payload-onboarding-download"]`, `[data-testid="payload-onboarding-dismiss"]`, `[data-testid="missing-payload-download-launch"]`
 - `[data-testid="modal-backdrop"]`, `[data-testid="modal-close-button"]`

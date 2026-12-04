@@ -577,5 +577,121 @@ namespace TalosLauncher.Core.Tests
                 skippedShared, "BiliEndfield", skipPayloadSwitch: true, hasPayloadFiles: false,
                 supportsOnlineUpdate: true, payloadDirectoryName: "EndBilibili", targetLabel: "B服");
         }
+
+        [Fact]
+        public void ToolCatalogService_IncludesPenguinStatsAndLubiaoWikiForArknights()
+        {
+            var cfg = new AppConfig();
+            var prefs = new TalosUiPreferencesData();
+
+            var arknightsState = ToolCatalogService.BuildState("Arknights", cfg, prefs);
+            Assert.Equal(
+                new[] { "arkntools", "prts", "ark-yituliu", "ark-penguin-stats", "ark-lubiao" },
+                arknightsState.BuiltInTools.Select(t => t.Id).ToArray());
+
+            var penguin = Assert.Single(arknightsState.ActiveTools, t => t.Id == "ark-penguin-stats");
+            Assert.Equal("https://penguin-stats.cn/", penguin.Url);
+            Assert.Contains("PenguinStats.png", penguin.IconUrl, StringComparison.OrdinalIgnoreCase);
+
+            var lubiao = Assert.Single(arknightsState.ActiveTools, t => t.Id == "ark-lubiao");
+            Assert.Equal("https://www.lubiao.wiki/", lubiao.Url);
+            Assert.Contains("LubiaoWiki.ico", lubiao.IconUrl, StringComparison.OrdinalIgnoreCase);
+
+            var biliArknightsState = ToolCatalogService.BuildState("BiliArknights", cfg, prefs);
+            Assert.Contains(biliArknightsState.ActiveTools, t => t.Id == "ark-penguin-stats");
+            Assert.Contains(biliArknightsState.ActiveTools, t => t.Id == "ark-lubiao");
+
+            var endfieldState = ToolCatalogService.BuildState("Endfield", cfg, prefs);
+            Assert.DoesNotContain(endfieldState.ActiveTools, t => t.Id == "ark-penguin-stats");
+            Assert.DoesNotContain(endfieldState.ActiveTools, t => t.Id == "ark-lubiao");
+        }
+
+        [Fact]
+        public void ToolCatalogService_SupportsPerChannelAddHideReorderAndReset()
+        {
+            var cfg = new AppConfig { CustomToolLinks = new() };
+            var prefs = new TalosUiPreferencesData();
+
+            ToolCatalogService.ApplyCustomAdd(
+                "Endfield",
+                "custom_maa_wiki",
+                "PRTS 终末地",
+                "https://prts.wiki/",
+                "",
+                cfg,
+                prefs,
+                insertIndex: 1);
+
+            var initial = ToolCatalogService.BuildState("Endfield", cfg, prefs);
+            Assert.Equal(
+                new[] { "ef-yituliu", "custom_maa_wiki", "warfarin" },
+                initial.ActiveTools.Select(t => t.Id).ToArray());
+            Assert.Single(initial.CustomTools, t => t.Id == "custom_maa_wiki");
+
+            // Channel isolation: BiliEndfield does not inherit Endfield's custom tool or order
+            var otherChannel = ToolCatalogService.BuildState("BiliEndfield", cfg, prefs);
+            Assert.Equal(new[] { "ef-yituliu", "warfarin" }, otherChannel.ActiveTools.Select(t => t.Id).ToArray());
+
+            // Hide built-in tool and re-add at explicit slot 0
+            ToolCatalogService.ApplyRemoveTool("Endfield", "warfarin", cfg, prefs);
+            var afterHide = ToolCatalogService.BuildState("Endfield", cfg, prefs);
+            Assert.Equal(new[] { "ef-yituliu", "custom_maa_wiki" }, afterHide.ActiveTools.Select(t => t.Id).ToArray());
+            Assert.False(afterHide.BuiltInTools.First(t => t.Id == "warfarin").IsEnabled);
+
+            ToolCatalogService.ApplyBuiltInAdd("Endfield", "warfarin", cfg, prefs, insertIndex: 0);
+            var afterReadd = ToolCatalogService.BuildState("Endfield", cfg, prefs);
+            Assert.Equal(
+                new[] { "warfarin", "ef-yituliu", "custom_maa_wiki" },
+                afterReadd.ActiveTools.Select(t => t.Id).ToArray());
+
+            // Explicit reorder
+            ToolCatalogService.ApplyReorder("Endfield", new[] { "custom_maa_wiki", "warfarin", "ef-yituliu" }, cfg, prefs);
+            var afterReorder = ToolCatalogService.BuildState("Endfield", cfg, prefs);
+            Assert.Equal(
+                new[] { "custom_maa_wiki", "warfarin", "ef-yituliu" },
+                afterReorder.ActiveTools.Select(t => t.Id).ToArray());
+
+            // Remove custom tool and reset order
+            ToolCatalogService.ApplyRemoveTool("Endfield", "custom_maa_wiki", cfg, prefs);
+            ToolCatalogService.ApplyReset("Endfield", prefs);
+            var afterReset = ToolCatalogService.BuildState("Endfield", cfg, prefs);
+            Assert.Empty(afterReset.CustomTools);
+            Assert.Equal(new[] { "ef-yituliu", "warfarin" }, afterReset.ActiveTools.Select(t => t.Id).ToArray());
+        }
+
+        [Fact]
+        public void WebsiteIconService_NormalizesUrlsExtractsTitlesRanksIconsAndValidatesBytes()
+        {
+            Assert.Equal("https://penguin-stats.cn/", WebsiteIconService.NormalizeHttpUrl("penguin-stats.cn"));
+            Assert.Equal("http://example.com/tool", WebsiteIconService.NormalizeHttpUrl("  http://example.com/tool  "));
+            Assert.Throws<ArgumentException>(() => WebsiteIconService.NormalizeHttpUrl("javascript:alert(1)"));
+            Assert.Throws<ArgumentException>(() => WebsiteIconService.NormalizeHttpUrl(""));
+
+            const string html = """
+                <html>
+                  <head>
+                    <title>  企鹅物流 &amp; 数据统计  </title>
+                    <link rel="icon" type="image/png" sizes="16x16" href="/favicon/favicon-16x16.png">
+                    <link rel="apple-touch-icon" href="/favicon/apple-touch-icon.png">
+                    <link rel="icon" sizes="192x192" href="https://cdn.example.com/icon-192.png">
+                    <link rel="mask-icon" href="/favicon/mask.svg">
+                  </head>
+                </html>
+                """;
+
+            Assert.Equal("企鹅物流 & 数据统计", WebsiteIconService.ExtractTitle(html));
+
+            var candidates = WebsiteIconService.ExtractIconCandidates(html, new Uri("https://penguin-stats.cn/app"));
+            Assert.Equal("https://cdn.example.com/icon-192.png", candidates[0].Uri.AbsoluteUri);
+            Assert.Equal("https://penguin-stats.cn/favicon/apple-touch-icon.png", candidates[1].Uri.AbsoluteUri);
+            Assert.Contains(candidates, c => c.Uri.AbsoluteUri == "https://penguin-stats.cn/favicon.ico" && c.Source == "root-favicon");
+
+            Assert.Equal(".png", WebsiteIconService.DetectImageExtension(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }));
+            Assert.Equal(".ico", WebsiteIconService.DetectImageExtension(new byte[] { 0x00, 0x00, 0x01, 0x00, 0x01, 0x00 }));
+            Assert.Equal(".jpg", WebsiteIconService.DetectImageExtension(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }));
+            Assert.Equal(".webp", WebsiteIconService.DetectImageExtension("RIFF\x00\x00\x00\x00WEBP"u8));
+            Assert.Equal(".svg", WebsiteIconService.DetectImageExtension("  <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"u8));
+            Assert.Null(WebsiteIconService.DetectImageExtension("<!doctype html><html>404</html>"u8));
+        }
     }
 }

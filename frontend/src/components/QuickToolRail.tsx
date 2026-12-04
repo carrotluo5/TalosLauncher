@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { CalendarCheck2, FolderOpen, Settings2, ShieldCheck, Wrench } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CalendarCheck2, FolderOpen, Plus, Settings2, ShieldCheck, Wrench } from 'lucide-react';
 import { isWebView2, rpc } from '../bridge/client';
+import type { ToolLinkDto } from '../bridge/types';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 export function QuickToolRail() {
@@ -23,6 +24,7 @@ export function QuickToolRail() {
 
   const hasSignTokens =
     (skylandState?.tokenCount ?? 0) > 0 || (skportState?.tokenCount ?? 0) > 0;
+  const compact = game.tools.length >= 6;
 
   const itemBtnClass =
     'group relative flex h-10 w-10 items-center justify-center rounded-full text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.4)] transition hover:bg-white/24 hover:text-white';
@@ -33,7 +35,9 @@ export function QuickToolRail() {
     /* Unified Right Frosted Island: cooler neutral gray with higher grayness & soft frost */
     <aside
       data-testid="quick-tool-rail"
-      className="absolute right-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-l-[18px] px-2 py-3"
+      className={`absolute right-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center rounded-l-[18px] px-2 ${
+        compact ? 'gap-1 py-2.5' : 'gap-1.5 py-3'
+      }`}
       style={{
         backgroundColor: 'rgba(68, 70, 76, 0.22)',
         backdropFilter: 'blur(24px) saturate(68%) grayscale(52%) brightness(0.92)',
@@ -74,24 +78,29 @@ export function QuickToolRail() {
         <button
           key={tool.id}
           type="button"
+          data-testid={`quick-tool-item-${tool.id}`}
           onClick={() => void rpc('app.openExternal', { url: tool.url })}
           title={tool.name}
           className={itemBtnClass}
         >
-          {tool.iconUrl ? (
-            <img
-              src={tool.iconUrl}
-              alt={tool.name}
-              className="h-5 w-5 rounded-full object-contain transition-transform group-hover:scale-110"
-            />
-          ) : (
-            <span className="text-xs font-bold text-white">
-              {tool.name.slice(0, 1)}
-            </span>
-          )}
+          <ToolRailIcon tool={tool} />
           <span className={tooltipClass}>{tool.name}</span>
         </button>
       ))}
+
+      {/* Custom tool management entry immediately above the divider */}
+      <button
+        type="button"
+        data-testid="quick-tool-manage-btn"
+        onClick={() => openModal('manageTools')}
+        title="管理 / 添加快捷工具"
+        className={itemBtnClass}
+      >
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/16 transition-transform group-hover:scale-110 group-hover:bg-white/26">
+          <Plus className="h-3.5 w-3.5 text-white" />
+        </span>
+        <span className={tooltipClass}>管理 / 添加快捷工具</span>
+      </button>
 
       <div className="my-0.5 h-px w-5 bg-white/35" />
 
@@ -135,5 +144,30 @@ export function QuickToolRail() {
         <span className={tooltipClass}>游戏设置</span>
       </button>
     </aside>
+  );
+}
+
+function ToolRailIcon({ tool }: { tool: ToolLinkDto }) {
+  const [imgErr, setImgErr] = useState(false);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [tool.iconUrl]);
+
+  if (tool.iconUrl && !imgErr) {
+    return (
+      <img
+        src={tool.iconUrl}
+        alt={tool.name}
+        onError={() => setImgErr(true)}
+        className="h-5 w-5 rounded-full object-contain transition-transform group-hover:scale-110"
+      />
+    );
+  }
+
+  return (
+    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-sky-400/80 to-teal-400/80 text-[11px] font-bold text-slate-950 transition-transform group-hover:scale-110">
+      {(tool.name.trim()[0] || '?').toUpperCase()}
+    </span>
   );
 }

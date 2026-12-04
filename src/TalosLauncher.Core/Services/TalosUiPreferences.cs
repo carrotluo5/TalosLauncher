@@ -17,6 +17,8 @@ namespace TalosLauncher.Core.Services
         public bool PayloadOnboardingDismissed { get; set; } = false;
         public string LegacyImportCompletedAtUtc { get; set; } = "";
         public string AccentMode { get; set; } = "game"; // "game" | "endfield" | "arknights"
+        public Dictionary<string, List<string>> ToolOrder { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, List<string>> HiddenBuiltInToolIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public static class TalosUiPreferences
@@ -59,6 +61,8 @@ namespace TalosLauncher.Core.Services
                     var data = JsonSerializer.Deserialize<TalosUiPreferencesData>(json, JsonOptions)
                                ?? new TalosUiPreferencesData();
                     data.CustomVideoBgPaths ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    data.ToolOrder ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                    data.HiddenBuiltInToolIds ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
                     if (ApplyMigrations(data))
                     {
                         try { Save(data); }
@@ -84,6 +88,8 @@ namespace TalosLauncher.Core.Services
             {
                 Directory.CreateDirectory(LauncherPaths.DefaultConfigDir);
                 data.CustomVideoBgPaths ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                data.ToolOrder ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                data.HiddenBuiltInToolIds ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
                 if (data.StartupElevationSchemaVersion < CurrentStartupElevationSchemaVersion)
                     data.StartupElevationSchemaVersion = CurrentStartupElevationSchemaVersion;
                 var json = JsonSerializer.Serialize(data, JsonOptions);
