@@ -5,8 +5,21 @@ import type {
   GameItemDto,
   GameMediaDto,
   GameStatusDto,
+  ServerPayloadInfoDto,
   SignProviderStateDto,
 } from './types';
+
+export class RpcError extends Error {
+  readonly code?: string;
+  readonly data?: unknown;
+
+  constructor(message: string, code?: string, data?: unknown) {
+    super(message);
+    this.name = 'RpcError';
+    this.code = code;
+    this.data = data;
+  }
+}
 
 interface WebView2Bridge {
   postMessage: (message: unknown) => void;
@@ -63,7 +76,13 @@ function ensureInitialized(): void {
       if (msg.ok) {
         entry.resolve(msg.data);
       } else {
-        entry.reject(new Error(typeof msg.error === 'string' ? msg.error : 'RPC 调用失败'));
+        entry.reject(
+          new RpcError(
+            typeof msg.error === 'string' ? msg.error : 'RPC 调用失败',
+            typeof msg.errorCode === 'string' ? msg.errorCode : undefined,
+            msg.errorData,
+          ),
+        );
       }
       return;
     }
@@ -353,6 +372,120 @@ function createMockGameItem(ch: Omit<GameChannelDto, 'isConfigured'>): GameItemD
 
 const mockDefaultAccountIds: Record<string, string> = {};
 
+const isFreshPreview =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('previewScenario') === 'fresh';
+
+let mockPayloadOnboardingDismissed = !isFreshPreview;
+
+let mockPayloads: ServerPayloadInfoDto[] = [
+  {
+    iconName: 'Endfield',
+    payloadDirectoryName: 'EndOfficial',
+    displayNameZh: '明日方舟：终末地（官服）',
+    displayNameEn: 'Endfield (Official)',
+    family: 'Endfield',
+    version: isFreshPreview ? '' : '1.7.2',
+    fileCount: isFreshPreview ? 0 : 14,
+    totalBytes: isFreshPreview ? 0 : 14_580_000,
+    updatedAtUtc: isFreshPreview ? '' : '2026-12-04T00:00:00Z',
+    directoryExists: !isFreshPreview,
+    autoUpdateEnabled: true,
+    supportsOnlineUpdate: true,
+    isCurrentVersion: !isFreshPreview,
+  },
+  {
+    iconName: 'BiliEndfield',
+    payloadDirectoryName: 'EndBilibili',
+    displayNameZh: '明日方舟：终末地（B服）',
+    displayNameEn: 'Endfield (Bilibili)',
+    family: 'Endfield',
+    version: isFreshPreview ? '' : '1.7.2',
+    fileCount: isFreshPreview ? 0 : 28,
+    totalBytes: isFreshPreview ? 0 : 198_730_000,
+    updatedAtUtc: isFreshPreview ? '' : '2026-12-04T00:00:00Z',
+    directoryExists: !isFreshPreview,
+    autoUpdateEnabled: true,
+    supportsOnlineUpdate: true,
+    isCurrentVersion: !isFreshPreview,
+  },
+  {
+    iconName: 'GlobalEndfield',
+    payloadDirectoryName: 'EndGlobal',
+    displayNameZh: '明日方舟：终末地（国际服）',
+    displayNameEn: 'Endfield (Global)',
+    family: 'Endfield',
+    version: isFreshPreview ? '' : '1.7.2',
+    fileCount: isFreshPreview ? 0 : 16,
+    totalBytes: isFreshPreview ? 0 : 16_920_000,
+    updatedAtUtc: isFreshPreview ? '' : '2026-12-04T00:00:00Z',
+    directoryExists: !isFreshPreview,
+    autoUpdateEnabled: true,
+    supportsOnlineUpdate: true,
+    isCurrentVersion: !isFreshPreview,
+  },
+  {
+    iconName: 'PlayEndfield',
+    payloadDirectoryName: 'EndPlay',
+    displayNameZh: '明日方舟：终末地（GooglePlay）',
+    displayNameEn: 'Endfield (Google Play)',
+    family: 'Endfield',
+    version: isFreshPreview ? '' : '1.7.2',
+    fileCount: isFreshPreview ? 0 : 18,
+    totalBytes: isFreshPreview ? 0 : 29_500_000,
+    updatedAtUtc: isFreshPreview ? '' : '2026-12-04T00:00:00Z',
+    directoryExists: !isFreshPreview,
+    autoUpdateEnabled: true,
+    supportsOnlineUpdate: true,
+    isCurrentVersion: !isFreshPreview,
+  },
+  {
+    iconName: 'Arknights',
+    payloadDirectoryName: 'ArkOfficial',
+    displayNameZh: '明日方舟（官服）',
+    displayNameEn: 'Arknights (Official)',
+    family: 'Arknights',
+    version: isFreshPreview ? '' : '2.5.60',
+    fileCount: isFreshPreview ? 0 : 10,
+    totalBytes: isFreshPreview ? 0 : 9_770_000,
+    updatedAtUtc: isFreshPreview ? '' : '2026-12-04T00:00:00Z',
+    directoryExists: !isFreshPreview,
+    autoUpdateEnabled: true,
+    supportsOnlineUpdate: true,
+    isCurrentVersion: !isFreshPreview,
+  },
+  {
+    iconName: 'BiliArknights',
+    payloadDirectoryName: 'ArkBilibili',
+    displayNameZh: '明日方舟（B服）',
+    displayNameEn: 'Arknights (Bilibili)',
+    family: 'Arknights',
+    version: isFreshPreview ? '' : '2.5.60',
+    fileCount: isFreshPreview ? 0 : 24,
+    totalBytes: isFreshPreview ? 0 : 194_380_000,
+    updatedAtUtc: isFreshPreview ? '' : '2026-12-04T00:00:00Z',
+    directoryExists: !isFreshPreview,
+    autoUpdateEnabled: true,
+    supportsOnlineUpdate: true,
+    isCurrentVersion: !isFreshPreview,
+  },
+  {
+    iconName: 'SteamEndfield',
+    payloadDirectoryName: 'EndSteam',
+    displayNameZh: '明日方舟：终末地（Steam）',
+    displayNameEn: 'Endfield (Steam)',
+    family: 'Endfield',
+    version: '',
+    fileCount: 0,
+    totalBytes: 0,
+    updatedAtUtc: '',
+    directoryExists: false,
+    autoUpdateEnabled: false,
+    supportsOnlineUpdate: false,
+    isCurrentVersion: false,
+  },
+];
+
 let mockGames: GameItemDto[] = [
   createMockGameItem(MOCK_CHANNEL_CATALOG[0]),
   createMockGameItem(MOCK_CHANNEL_CATALOG[1]),
@@ -459,28 +592,36 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
         accentMode: 'game',
         enableVideoBackground: true,
         requireAdminOnStartup: true,
+        payloadOnboardingDismissed: mockPayloadOnboardingDismissed,
         customVideoBgPaths: {},
         selectedIconName: 'Endfield',
         isElevated: false,
-        appVersion: '0.2.0',
+        appVersion: '0.2.1',
         configDir: 'C:\\Users\\Preview\\AppData\\Local\\TalosLauncher',
         payloadDir: 'D:\\TalosLauncher\\load',
         logsDir: 'D:\\TalosLauncher\\logs',
       },
       migration: {
-        configExists: true,
+        configExists: !isFreshPreview,
         configPath: 'C:\\Users\\Preview\\AppData\\Local\\XelLauncher\\config.json',
-        configuredGamesCount: 8,
-        configuredInstalledGamesCount: 2,
-        accountBackupCount: 3,
-        hasPlaytime: true,
-        hasCovers: true,
-        detectedLoadPath: 'D:\\Software\\GameTools\\XelLauncher\\load',
-        detectedLoadChannels: ['ArkOfficial', 'ArkBilibili', 'EndOfficial', 'EndBilibili', 'EndGlobal', 'EndPlay', 'EndSteam'],
-        hasEndSteam: true,
+        configuredGamesCount: isFreshPreview ? 0 : 8,
+        configuredInstalledGamesCount: isFreshPreview ? 0 : 2,
+        accountBackupCount: isFreshPreview ? 0 : 3,
+        hasPlaytime: !isFreshPreview,
+        hasCovers: !isFreshPreview,
+        detectedLoadPath: isFreshPreview ? '' : 'D:\\Software\\GameTools\\XelLauncher\\load',
+        detectedLoadChannels: isFreshPreview
+          ? []
+          : ['ArkOfficial', 'ArkBilibili', 'EndOfficial', 'EndBilibili', 'EndGlobal', 'EndPlay', 'EndSteam'],
+        hasEndSteam: !isFreshPreview,
         alreadyImportedAtUtc: '',
         shouldPromptImport: false,
       },
+      payloads: [...mockPayloads],
+      shouldPromptPayloadOnboarding:
+        !mockPayloadOnboardingDismissed &&
+        mockPayloads.some((p) => p.supportsOnlineUpdate) &&
+        mockPayloads.every((p) => !p.directoryExists),
       channels: getMockChannels(),
       games: [...mockGames],
     };
@@ -535,7 +676,7 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
       preloadVersion: '',
       installPath: isEndfield ? 'D:\\Hypergryph Launcher\\games\\Arknights Endfield' : 'D:\\Games\\Arknights',
       sharedRootMode: 'Shared',
-      detectedBaseChannel: 'Bilibili',
+      detectedBaseChannel: 'Official',
       isSharedRoot: true,
       sharedChannels: ['Official', 'Global', 'Bilibili'],
       playtimeText: isEndfield ? '128.4 小时' : '542.0 小时',
@@ -602,8 +743,17 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
   if (method === 'settings.update') {
     if (typeof params?.showGameData === 'boolean') mockShowGameData = params.showGameData;
     if (typeof params?.gameDataExpanded === 'boolean') mockGameDataExpanded = params.gameDataExpanded;
+    if (typeof params?.payloadOnboardingDismissed === 'boolean') {
+      mockPayloadOnboardingDismissed = params.payloadOnboardingDismissed;
+    }
     const base = (mockRpc('app.getBootState') as BootStateDto).settings;
-    return { ...base, ...params, showGameData: mockShowGameData, gameDataExpanded: mockGameDataExpanded };
+    return {
+      ...base,
+      ...params,
+      showGameData: mockShowGameData,
+      gameDataExpanded: mockGameDataExpanded,
+      payloadOnboardingDismissed: mockPayloadOnboardingDismissed,
+    };
   }
 
   if (method === 'dashboard.get' || method === 'dashboard.refresh') {
@@ -665,7 +815,83 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
     return mockSkport;
   }
 
-  if (method === 'payloads.list') return [];
+  if (method === 'games.launch') {
+    const iconName = (params?.iconName as string) || '';
+    const game = mockGames.find((g) => g.iconName === iconName);
+    const sharedPeers = game
+      ? mockGames.filter(
+          (g) =>
+            g.gameId === game.gameId &&
+            g.rootPath.toLowerCase() === game.rootPath.toLowerCase(),
+        )
+      : [];
+    const payload = mockPayloads.find((p) => p.iconName === iconName);
+    if (
+      game &&
+      sharedPeers.length >= 2 &&
+      game.channel !== 'Official' &&
+      payload &&
+      !payload.directoryExists
+    ) {
+      throw new RpcError(
+        `当前共用目录底层为 官服，切换到 ${game.displayName} 需要先拉取切服资源（load\\${payload.payloadDirectoryName}）。`,
+        'MISSING_SERVER_PAYLOAD',
+        {
+          iconName: game.iconName,
+          targetLabel: game.displayName,
+          baseChannelLabel: '官服',
+          payloadDirectoryName: payload.payloadDirectoryName,
+          supportsOnlineUpdate: payload.supportsOnlineUpdate,
+        },
+      );
+    }
+    return true;
+  }
+
+  if (method === 'payloads.list') return [...mockPayloads];
+  if (method === 'payloads.setAutoUpdate') {
+    const iconName = (params?.iconName as string) || '';
+    const enabled = Boolean(params?.enabled);
+    mockPayloads = mockPayloads.map((p) =>
+      p.iconName === iconName ? { ...p, autoUpdateEnabled: enabled } : p,
+    );
+    return [...mockPayloads];
+  }
+  if (method === 'payloads.update') {
+    const reqNames = Array.isArray(params?.iconNames)
+      ? (params?.iconNames as string[])
+      : [];
+    const targetSet = new Set(
+      reqNames.length > 0
+        ? reqNames
+        : mockPayloads.filter((p) => p.supportsOnlineUpdate).map((p) => p.iconName),
+    );
+    mockPayloads = mockPayloads.map((p) => {
+      if (!p.supportsOnlineUpdate || !targetSet.has(p.iconName)) return p;
+      const estimatedBytes = p.iconName.startsWith('Bili') ? 196_000_000 : 15_000_000;
+      return {
+        ...p,
+        version: p.family === 'Endfield' ? '1.7.2' : '2.5.60',
+        fileCount: 16,
+        totalBytes: estimatedBytes,
+        updatedAtUtc: '2026-12-04T08:00:00Z',
+        directoryExists: true,
+        isCurrentVersion: true,
+      };
+    });
+    return [...mockPayloads];
+  }
+  if (method === 'payloads.importFromDir') {
+    mockPayloads = mockPayloads.map((p) => ({
+      ...p,
+      version: p.supportsOnlineUpdate ? (p.family === 'Endfield' ? '1.7.2' : '2.5.60') : '本地',
+      fileCount: 12,
+      totalBytes: p.totalBytes || 12_000_000,
+      directoryExists: true,
+      isCurrentVersion: true,
+    }));
+    return { importedCount: mockPayloads.length, profiles: [...mockPayloads] };
+  }
   if (method === 'logs.get') return '[Preview Mode] TalosLauncher UI ready.';
   return {};
 }

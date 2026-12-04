@@ -15,6 +15,31 @@ using XelLauncher.Models;
 
 namespace TalosLauncher.Core.Services
 {
+    public sealed class MissingServerPayloadException : InvalidOperationException
+    {
+        public MissingServerPayloadException(
+            string iconName,
+            string targetLabel,
+            string baseChannelLabel,
+            string payloadDirectoryName,
+            bool supportsOnlineUpdate,
+            string message)
+            : base(message)
+        {
+            IconName = iconName ?? "";
+            TargetLabel = targetLabel ?? "";
+            BaseChannelLabel = baseChannelLabel ?? "";
+            PayloadDirectoryName = payloadDirectoryName ?? "";
+            SupportsOnlineUpdate = supportsOnlineUpdate;
+        }
+
+        public string IconName { get; }
+        public string TargetLabel { get; }
+        public string BaseChannelLabel { get; }
+        public string PayloadDirectoryName { get; }
+        public bool SupportsOnlineUpdate { get; }
+    }
+
     public static class GameLifecycleService
     {
         private static readonly ConcurrentDictionary<string, bool> PreloadRunningMap =
@@ -116,6 +141,10 @@ namespace TalosLauncher.Core.Services
                     sharedRootResolution.Mode == SharedRootMode.Shared &&
                     sharedRootResolution.ConfiguredChannels.All(c => c.SupportsGameManagement);
 
+                var payloadProfile = channel.PayloadProfile ?? ServerPayloadUpdater.GetProfile(canonical);
+                var resolvedPayloadDir = GameLauncher.GetPayloadDirPath(canonical);
+                var hasPayloadFiles = HasPayloadFiles(resolvedPayloadDir);
+
                 bool independentClient;
                 string payloadDir;
                 bool needSwitch;
@@ -128,9 +157,18 @@ namespace TalosLauncher.Core.Services
                 else
                 {
                     independentClient = LinkedClientPolicy.ShouldSkipServerPayloadSwitch(canonical, path);
-                    payloadDir = independentClient ? null : GameLauncher.GetPayloadDirPath(canonical);
-                    needSwitch = payloadDir != null && Directory.Exists(payloadDir);
+                    payloadDir = independentClient ? null : resolvedPayloadDir;
+                    needSwitch = payloadDir != null && hasPayloadFiles;
                 }
+
+                EnsurePayloadReadyForSwitch(
+                    sharedRootResolution,
+                    canonical,
+                    skipPayloadSwitch: independentClient,
+                    hasPayloadFiles: hasPayloadFiles,
+                    supportsOnlineUpdate: ServerPayloadUpdater.IsUpdateSupported(canonical),
+                    payloadDirectoryName: payloadProfile?.PayloadDirectoryName ?? canonical,
+                    targetLabel: channel.GetDisplayName(IsEnglish()));
 
                 if (!useLinkedRuntime && needSwitch && GameLauncher.IsGameRunningFromDirectory(path, isEndfield))
                     throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.CloseClientBeforeSwitch"));
@@ -242,6 +280,11 @@ namespace TalosLauncher.Core.Services
                     _ = WatchProcessExitAndRestoreAsync(gameProc, canonical);
                 }
             }
+            catch (MissingServerPayloadException ex)
+            {
+                LogHelper.Log($"Launch paused for missing payload ({canonical}): {ex.Message}");
+                throw;
+            }
             catch (Exception ex)
             {
                 LogHelper.LogError(ex, $"LaunchAsync({canonical})");
@@ -253,6 +296,59 @@ namespace TalosLauncher.Core.Services
                 if (!detectionStarted) accountDetection?.Dispose();
                 launchLease?.Dispose();
             }
+        }
+
+        internal static bool HasPayloadFiles(string payloadDir)
+        {
+            if (string.IsNullOrWhiteSpace(payloadDir) || !Directory.Exists(payloadDir))
+                return false;
+
+            try
+            {
+                return Directory.EnumerateFileSystemEntries(payloadDir).Any();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static void EnsurePayloadReadyForSwitch(
+            SharedRootResolution resolution,
+            string canonicalIconName,
+            bool skipPayloadSwitch,
+            bool hasPayloadFiles,
+            bool supportsOnlineUpdate,
+            string payloadDirectoryName,
+            string targetLabel)
+        {
+            if (resolution == null || resolution.Mode != SharedRootMode.Shared || skipPayloadSwitch)
+                return;
+
+            var targetIsBase = resolution.Base != null && resolution.Target != null &&
+                               string.Equals(resolution.Base.Channel, resolution.Target.Channel, StringComparison.OrdinalIgnoreCase);
+            if (targetIsBase || hasPayloadFiles)
+                return;
+
+            var baseLabel = !string.IsNullOrWhiteSpace(resolution.Base?.ChannelLabel)
+                ? resolution.Base.ChannelLabel
+                : !string.IsNullOrWhiteSpace(resolution.Base?.Channel)
+                    ? resolution.Base.Channel
+                    : "未知区服";
+            var effectiveTarget = string.IsNullOrWhiteSpace(targetLabel) ? canonicalIconName : targetLabel;
+            var dirName = string.IsNullOrWhiteSpace(payloadDirectoryName) ? canonicalIconName : payloadDirectoryName;
+
+            var message = supportsOnlineUpdate
+                ? $"当前共用目录底层为 {baseLabel}，切换到 {effectiveTarget} 需要先拉取切服资源（load\\{dirName}）。"
+                : $"当前共用目录底层为 {baseLabel}，切换到 {effectiveTarget} 需要在本地提供切服资源（load\\{dirName}）。";
+
+            throw new MissingServerPayloadException(
+                canonicalIconName,
+                effectiveTarget,
+                baseLabel,
+                dirName,
+                supportsOnlineUpdate,
+                message);
         }
 
         internal static bool IsRunningAsAdministrator()

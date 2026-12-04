@@ -10,8 +10,13 @@ import { useLauncherStore } from '../store/useLauncherStore';
 import { GameDataPanel } from './GameDataPanel';
 import { GameInfoHud } from './GameInfoHud';
 
+const normalizeRootPath = (path: string) =>
+  path.trim().replace(/[\\/]+$/, '').toLowerCase();
+
 export function TitleBar() {
   const migration = useLauncherStore((s) => s.migration);
+  const settings = useLauncherStore((s) => s.settings);
+  const games = useLauncherStore((s) => s.games);
   const payloads = useLauncherStore((s) => s.payloads);
   const openModal = useLauncherStore((s) => s.openModal);
 
@@ -19,8 +24,42 @@ export function TitleBar() {
     (p) => p.supportsOnlineUpdate && p.autoUpdateEnabled && !p.directoryExists,
   ).length;
 
+  const payloadByIcon = new Map(payloads.map((p) => [p.iconName, p]));
+  const sharedGroups = new Map<string, string[]>();
+  for (const g of games) {
+    const normalized = normalizeRootPath(g.rootPath || '');
+    if (!normalized) continue;
+    const key = `${g.gameId}::${normalized}`;
+    const list = sharedGroups.get(key) ?? [];
+    if (!list.includes(g.iconName)) list.push(g.iconName);
+    sharedGroups.set(key, list);
+  }
+
+  const sharedMissingPayloadIcons: string[] = [];
+  for (const icons of sharedGroups.values()) {
+    if (icons.length < 2) continue;
+    for (const icon of icons) {
+      const payload = payloadByIcon.get(icon);
+      if (payload && !payload.directoryExists && !sharedMissingPayloadIcons.includes(icon)) {
+        sharedMissingPayloadIcons.push(icon);
+      }
+    }
+  }
+
+  const allOnlinePayloadsEmpty =
+    payloads.some((p) => p.supportsOnlineUpdate) &&
+    payloads.every((p) => !p.directoryExists);
+
   const hasLegacyData =
     Boolean(migration?.configExists) || Boolean(migration?.detectedLoadPath);
+
+  const showXelImportPill = hasLegacyData && !migration?.alreadyImportedAtUtc;
+
+  const showPayloadPill =
+    sharedMissingPayloadIcons.length > 0 ||
+    (!settings?.payloadOnboardingDismissed &&
+      allOnlinePayloadsEmpty &&
+      !showXelImportPill);
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[60px] items-center justify-between gap-3 px-5">
@@ -39,7 +78,7 @@ export function TitleBar() {
 
       {/* Right: playtime pill, payload button, and 3 equal-level circular buttons */}
       <div className="pointer-events-auto flex items-center gap-2">
-        {hasLegacyData && !migration?.alreadyImportedAtUtc && (
+        {showXelImportPill && (
           <button
             type="button"
             onClick={() => openModal('globalSettings', 'migration')}
@@ -53,21 +92,43 @@ export function TitleBar() {
 
         <GameDataPanel />
 
-        <button
-          type="button"
-          onClick={() => openModal('globalSettings', 'payloads')}
-          className="hg-glass-btn relative flex h-9 w-9 items-center justify-center rounded-full text-zinc-100 shadow-lg"
-          title="切服资源管理 (load/)"
-        >
-          <Database className="h-4 w-4" />
-          {missingPayloadCount > 0 && (
-            <span
-              className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: 'var(--accent)' }}
-              title={`${missingPayloadCount} 个服区待拉取`}
-            />
-          )}
-        </button>
+        {showPayloadPill ? (
+          <button
+            type="button"
+            data-testid="payload-prompt-pill"
+            onClick={() =>
+              allOnlinePayloadsEmpty
+                ? openModal('payloadOnboarding')
+                : openModal('globalSettings', 'payloads')
+            }
+            className="hg-glass-btn flex h-9 items-center gap-1.5 rounded-full border border-amber-400/35 px-3.5 text-xs font-medium text-amber-100 shadow-lg"
+            title={
+              sharedMissingPayloadIcons.length > 0
+                ? `检测到共用游戏目录尚缺 ${sharedMissingPayloadIcons.length} 个区服的切服资源，点击拉取`
+                : '安装包未内置切服资源，点击按需拉取'
+            }
+          >
+            <Database className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <span className="whitespace-nowrap">下载切服资源</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="payload-manager-btn"
+            onClick={() => openModal('globalSettings', 'payloads')}
+            className="hg-glass-btn relative flex h-9 w-9 items-center justify-center rounded-full text-zinc-100 shadow-lg"
+            title="切服资源管理 (load/)"
+          >
+            <Database className="h-4 w-4" />
+            {missingPayloadCount > 0 && (
+              <span
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: 'var(--accent)' }}
+                title={`${missingPayloadCount} 个服区待拉取`}
+              />
+            )}
+          </button>
+        )}
 
         {/* Three equal-level 36px circular controls matching official top bar scale */}
         <button

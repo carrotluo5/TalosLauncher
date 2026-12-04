@@ -93,8 +93,8 @@ export function GameSettingsModal() {
 
   return (
     <ModalShell
-      title={`游戏设置 — ${game.displayName}`}
-      subtitle={`渠道标识：${game.iconName} · ${game.channelLabel}`}
+      title={game.displayName}
+      subtitle={game.channelLabel}
       widthClass="w-[680px]"
       onClose={closeModal}
       footer={
@@ -125,7 +125,7 @@ export function GameSettingsModal() {
         {/* Game root directory */}
         <div className="flex flex-col gap-2">
           <label className="text-xs font-semibold text-zinc-200">
-            游戏安装根目录
+            游戏根目录
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -146,9 +146,9 @@ export function GameSettingsModal() {
           </div>
           {status?.isSharedRoot && (
             <p className="text-[11px] text-zinc-400">
-              当前目录与 [{status.sharedChannels.join(' / ')}] 共用同一物理客户端；
+              共用目录：{status.sharedChannels.join(' / ')}
               {status.detectedBaseChannel && status.detectedBaseChannel !== 'Unknown'
-                ? ` 物理底座渠道：${status.detectedBaseChannel}`
+                ? ` · 底层 ${status.detectedBaseChannel}`
                 : ''}
             </p>
           )}
@@ -158,12 +158,7 @@ export function GameSettingsModal() {
         <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-4">
           {game.supportsAccountSwitch && (
             <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div>
-                <div className="text-sm font-medium text-white">启用多账号无感切换</div>
-                <div className="text-xs text-zinc-400">
-                  在主操作栏显示账号选择框并自动恢复对应登录缓存
-                </div>
-              </div>
+              <div className="text-sm font-medium text-white">多账号切换</div>
               <input
                 type="checkbox"
                 checked={accountSwitch}
@@ -175,12 +170,7 @@ export function GameSettingsModal() {
 
           {(game.iconName === 'Arknights' || game.iconName === 'BiliArknights') && (
             <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div>
-                <div className="text-sm font-medium text-white">独立渠道客户端</div>
-                <div className="text-xs text-zinc-400">
-                  若该目录已为纯净独立渠道安装，启动时不再部署切服覆盖文件
-                </div>
-              </div>
+              <div className="text-sm font-medium text-white">独立渠道客户端</div>
               <input
                 type="checkbox"
                 checked={independentClient}
@@ -192,12 +182,7 @@ export function GameSettingsModal() {
 
           <div className="flex flex-col gap-2">
             <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div>
-                <div className="text-sm font-medium text-white">自定义启动参数</div>
-                <div className="text-xs text-zinc-400">
-                  启动游戏进程时附加自定义命令行参数
-                </div>
-              </div>
+              <div className="text-sm font-medium text-white">自定义启动参数</div>
               <input
                 type="checkbox"
                 checked={customArgsEnabled}
@@ -222,10 +207,10 @@ export function GameSettingsModal() {
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-medium text-white">
               <Video className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-              <span>动态视频背景（可选）</span>
+              <span>动态视频背景</span>
             </div>
             <div className="mt-0.5 truncate text-xs text-zinc-400">
-              {currentVideoPath ? `已绑定：${currentVideoPath}` : '未设置自定义 MP4/WebM 动态壁纸'}
+              {currentVideoPath || '未设置'}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">

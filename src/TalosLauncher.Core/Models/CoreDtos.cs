@@ -230,6 +230,7 @@ namespace TalosLauncher.Core.Models
         public string AccentMode { get; set; } = "game";
         public bool EnableVideoBackground { get; set; } = true;
         public bool RequireAdminOnStartup { get; set; }
+        public bool PayloadOnboardingDismissed { get; set; }
         public Dictionary<string, string> CustomVideoBgPaths { get; set; } = new();
         public string SelectedIconName { get; set; } = "";
         public bool IsElevated { get; set; }

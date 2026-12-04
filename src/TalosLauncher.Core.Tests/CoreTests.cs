@@ -463,5 +463,119 @@ namespace TalosLauncher.Core.Tests
             GameLifecycleService.EnsureElevationForLaunch("Arknights", isElevated: false);
             GameLifecycleService.EnsureElevationForLaunch("BiliArknights", isElevated: false);
         }
+
+        [Fact]
+        public void ServerPayloadService_ShouldPromptOnboardingRespectsMigrationDismissalAndExistingPayloads()
+        {
+            var emptyOnline = new[]
+            {
+                new ServerPayloadInfoDto { IconName = "Endfield", SupportsOnlineUpdate = true, DirectoryExists = false },
+                new ServerPayloadInfoDto { IconName = "SteamEndfield", SupportsOnlineUpdate = false, DirectoryExists = false }
+            };
+            var partialReady = new[]
+            {
+                new ServerPayloadInfoDto { IconName = "Endfield", SupportsOnlineUpdate = true, DirectoryExists = true },
+                new ServerPayloadInfoDto { IconName = "BiliEndfield", SupportsOnlineUpdate = true, DirectoryExists = false }
+            };
+
+            Assert.True(ServerPayloadService.ShouldPromptOnboarding(emptyOnline, dismissed: false, migrationPromptPending: false));
+            Assert.False(ServerPayloadService.ShouldPromptOnboarding(emptyOnline, dismissed: true, migrationPromptPending: false));
+            Assert.False(ServerPayloadService.ShouldPromptOnboarding(emptyOnline, dismissed: false, migrationPromptPending: true));
+            Assert.False(ServerPayloadService.ShouldPromptOnboarding(partialReady, dismissed: false, migrationPromptPending: false));
+        }
+
+        [Fact]
+        public void GameLifecycleService_BlocksSharedRootSwitchWhenTargetPayloadMissing()
+        {
+            var officialBase = GameChannelCatalog.Get("Endfield");
+            var bilibiliTarget = GameChannelCatalog.Get("BiliEndfield");
+            var steamTarget = GameChannelCatalog.Get("SteamEndfield");
+
+            var sharedBili = new SharedRootResolution
+            {
+                Mode = SharedRootMode.Shared,
+                GameId = "Endfield",
+                RootPath = @"D:\Games\Endfield",
+                Base = officialBase,
+                Target = bilibiliTarget
+            };
+
+            var biliMissing = Assert.Throws<MissingServerPayloadException>(() =>
+                GameLifecycleService.EnsurePayloadReadyForSwitch(
+                    sharedBili,
+                    "BiliEndfield",
+                    skipPayloadSwitch: false,
+                    hasPayloadFiles: false,
+                    supportsOnlineUpdate: true,
+                    payloadDirectoryName: "EndBilibili",
+                    targetLabel: "明日方舟：终末地（B服）"));
+            Assert.Equal("BiliEndfield", biliMissing.IconName);
+            Assert.Equal("EndBilibili", biliMissing.PayloadDirectoryName);
+            Assert.True(biliMissing.SupportsOnlineUpdate);
+
+            var sharedSteam = new SharedRootResolution
+            {
+                Mode = SharedRootMode.Shared,
+                GameId = "Endfield",
+                RootPath = @"D:\Games\Endfield",
+                Base = officialBase,
+                Target = steamTarget
+            };
+
+            var steamMissing = Assert.Throws<MissingServerPayloadException>(() =>
+                GameLifecycleService.EnsurePayloadReadyForSwitch(
+                    sharedSteam,
+                    "SteamEndfield",
+                    skipPayloadSwitch: false,
+                    hasPayloadFiles: false,
+                    supportsOnlineUpdate: false,
+                    payloadDirectoryName: "EndSteam",
+                    targetLabel: "明日方舟：终末地（Steam）"));
+            Assert.Equal("SteamEndfield", steamMissing.IconName);
+            Assert.Equal("EndSteam", steamMissing.PayloadDirectoryName);
+            Assert.False(steamMissing.SupportsOnlineUpdate);
+        }
+
+        [Fact]
+        public void GameLifecycleService_AllowsIndependentOrBaseChannelLaunchWithoutPayloads()
+        {
+            var official = GameChannelCatalog.Get("Endfield");
+            var bilibili = GameChannelCatalog.Get("BiliEndfield");
+
+            var independent = new SharedRootResolution
+            {
+                Mode = SharedRootMode.Independent,
+                GameId = "Endfield",
+                RootPath = @"D:\Games\EndfieldBili",
+                Target = bilibili
+            };
+            GameLifecycleService.EnsurePayloadReadyForSwitch(
+                independent, "BiliEndfield", skipPayloadSwitch: false, hasPayloadFiles: false,
+                supportsOnlineUpdate: true, payloadDirectoryName: "EndBilibili", targetLabel: "B服");
+
+            var sameBase = new SharedRootResolution
+            {
+                Mode = SharedRootMode.Shared,
+                GameId = "Endfield",
+                RootPath = @"D:\Games\Endfield",
+                Base = official,
+                Target = official
+            };
+            GameLifecycleService.EnsurePayloadReadyForSwitch(
+                sameBase, "Endfield", skipPayloadSwitch: false, hasPayloadFiles: false,
+                supportsOnlineUpdate: true, payloadDirectoryName: "EndOfficial", targetLabel: "官服");
+
+            var skippedShared = new SharedRootResolution
+            {
+                Mode = SharedRootMode.Shared,
+                GameId = "Endfield",
+                RootPath = @"D:\Games\Endfield",
+                Base = official,
+                Target = bilibili
+            };
+            GameLifecycleService.EnsurePayloadReadyForSwitch(
+                skippedShared, "BiliEndfield", skipPayloadSwitch: true, hasPayloadFiles: false,
+                supportsOnlineUpdate: true, payloadDirectoryName: "EndBilibili", targetLabel: "B服");
+        }
     }
 }

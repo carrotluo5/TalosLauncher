@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { onBridgeEvent, rpc } from '../bridge/client';
+import { onBridgeEvent, rpc, RpcError } from '../bridge/client';
 import type {
   AccountInfoDto,
   AccountStateDto,
@@ -13,6 +13,7 @@ import type {
   ImportLegacyOptions,
   ImportLegacyResultDto,
   LegacyDetectionDto,
+  MissingServerPayloadErrorData,
   OperationProgressEvent,
   PayloadProgressEvent,
   ServerPayloadInfoDto,
@@ -34,6 +35,8 @@ export type ModalKind =
   | 'gameSettings'
   | 'globalSettings'
   | 'migrationPrompt'
+  | 'payloadOnboarding'
+  | 'missingPayload'
   | 'signHub';
 
 export type GlobalSettingsTab =
@@ -83,6 +86,7 @@ interface LauncherState {
   launchBusy: Record<string, boolean>;
   windowState: WindowStateDto;
   modal: ModalKind;
+  missingPayloadPrompt: (MissingServerPayloadErrorData & { message: string }) | null;
   overlayActive: boolean;
   signTab: SignProvider;
   globalSettingsTab: GlobalSettingsTab;
@@ -117,10 +121,12 @@ interface LauncherState {
   updateSettings: (patch: Partial<AppSettingsDto>) => Promise<void>;
   loadPayloads: () => Promise<void>;
   setPayloadAutoUpdate: (iconName: string, enabled: boolean) => Promise<void>;
-  updatePayloads: (iconNames: string[], force?: boolean) => Promise<void>;
+  updatePayloads: (iconNames: string[], force?: boolean) => Promise<ServerPayloadInfoDto[]>;
   cancelPayloads: () => Promise<void>;
-  importPayloadsFromDir: (sourceDir: string) => Promise<void>;
+  importPayloadsFromDir: (sourceDir: string) => Promise<number>;
   dismissMigration: () => Promise<void>;
+  dismissPayloadOnboarding: () => Promise<void>;
+  clearMissingPayloadPrompt: () => void;
   importMigration: (options: ImportLegacyOptions) => Promise<ImportLegacyResultDto>;
 
   // Game data dashboard
@@ -259,6 +265,12 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     onBridgeEvent<{ kind: ToastMessage['kind']; message: string }>('app:toast', (t) => {
       get().pushToast(t.kind || 'info', t.message);
     });
+
+    onBridgeEvent<{ modal?: ModalKind; tab?: GlobalSettingsTab }>('app:openModal', (ev) => {
+      if (ev?.modal) {
+        get().openModal(ev.modal, ev.tab);
+      }
+    });
   }
 
   return {
@@ -283,6 +295,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     launchBusy: {},
     windowState: { isMaximized: false, isElevated: false },
     modal: null,
+    missingPayloadPrompt: null,
     overlayActive: false,
     signTab: 'skyland',
     globalSettingsTab: 'general',
@@ -293,6 +306,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       try {
         const boot = await rpc<BootStateDto>('app.getBootState');
         const selected = boot.selectedIconName || boot.games[0]?.iconName || '';
+        const bootPayloads = boot.payloads ?? [];
         set({
           booted: true,
           bootError: '',
@@ -300,16 +314,23 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
           games: boot.games,
           channels: boot.channels,
           migration: boot.migration,
+          payloads: bootPayloads,
           selectedIconName: selected,
           windowState: boot.windowState,
-          modal: boot.migration?.shouldPromptImport ? 'migrationPrompt' : null,
+          modal: boot.migration?.shouldPromptImport
+            ? 'migrationPrompt'
+            : boot.shouldPromptPayloadOnboarding
+              ? 'payloadOnboarding'
+              : null,
         });
         syncTheme();
 
         if (selected) {
           await get().selectGame(selected);
         }
-        void get().loadPayloads();
+        if (boot.payloads === undefined) {
+          void get().loadPayloads();
+        }
         void get().loadSignStates();
       } catch (err) {
         set({
@@ -430,6 +451,22 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
         await get().refreshStatus(iconName);
         void get().loadDashboard(iconName);
       } catch (err) {
+        if (
+          err instanceof RpcError &&
+          err.code === 'MISSING_SERVER_PAYLOAD' &&
+          err.data &&
+          typeof err.data === 'object'
+        ) {
+          const data = err.data as MissingServerPayloadErrorData;
+          set({
+            missingPayloadPrompt: {
+              ...data,
+              message: err.message,
+            },
+            modal: 'missingPayload',
+          });
+          return;
+        }
         get().pushToast('error', err instanceof Error ? err.message : String(err));
       } finally {
         set((s) => ({ launchBusy: { ...s.launchBusy, [iconName]: false } }));
@@ -566,6 +603,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
         force,
       });
       set({ payloads });
+      return payloads;
     },
 
     cancelPayloads: async () => {
@@ -579,15 +617,41 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       );
       set({ payloads: res.profiles });
       get().pushToast('success', `已导入 ${res.importedCount} 个渠道切服资源。`);
+      return res.importedCount;
     },
 
     dismissMigration: async () => {
       await rpc('migration.dismiss');
+      set((s) => {
+        const shouldOpenPayloadOnboarding =
+          s.modal === 'migrationPrompt' &&
+          !s.settings?.payloadOnboardingDismissed &&
+          s.payloads.some((p) => p.supportsOnlineUpdate) &&
+          s.payloads.every((p) => !p.directoryExists);
+        return {
+          modal:
+            s.modal === 'migrationPrompt'
+              ? shouldOpenPayloadOnboarding
+                ? 'payloadOnboarding'
+                : null
+              : s.modal,
+          migration: s.migration ? { ...s.migration, shouldPromptImport: false } : null,
+        };
+      });
+    },
+
+    dismissPayloadOnboarding: async () => {
+      await get().updateSettings({ payloadOnboardingDismissed: true });
       set((s) => ({
-        modal: s.modal === 'migrationPrompt' ? null : s.modal,
-        migration: s.migration ? { ...s.migration, shouldPromptImport: false } : null,
+        modal: s.modal === 'payloadOnboarding' ? null : s.modal,
       }));
     },
+
+    clearMissingPayloadPrompt: () =>
+      set((s) => ({
+        missingPayloadPrompt: null,
+        modal: s.modal === 'missingPayload' ? null : s.modal,
+      })),
 
     importMigration: async (options) => {
       const res = await rpc<ImportLegacyResultDto>('migration.import', { ...options });

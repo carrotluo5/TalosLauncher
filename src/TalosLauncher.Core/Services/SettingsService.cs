@@ -26,6 +26,7 @@ namespace TalosLauncher.Core.Services
         public string AccentMode { get; set; }
         public bool? EnableVideoBackground { get; set; }
         public bool? RequireAdminOnStartup { get; set; }
+        public bool? PayloadOnboardingDismissed { get; set; }
         public string SelectedIconName { get; set; }
     }
 
@@ -56,6 +57,7 @@ namespace TalosLauncher.Core.Services
                 AccentMode = prefs.AccentMode ?? "game",
                 EnableVideoBackground = prefs.EnableVideoBackground,
                 RequireAdminOnStartup = prefs.RequireAdminOnStartup,
+                PayloadOnboardingDismissed = prefs.PayloadOnboardingDismissed,
                 CustomVideoBgPaths = new Dictionary<string, string>(
                     prefs.CustomVideoBgPaths ?? new Dictionary<string, string>(),
                     StringComparer.OrdinalIgnoreCase),
@@ -103,6 +105,8 @@ namespace TalosLauncher.Core.Services
                     prefs.EnableVideoBackground = req.EnableVideoBackground.Value;
                 if (req.RequireAdminOnStartup.HasValue)
                     prefs.RequireAdminOnStartup = req.RequireAdminOnStartup.Value;
+                if (req.PayloadOnboardingDismissed.HasValue)
+                    prefs.PayloadOnboardingDismissed = req.PayloadOnboardingDismissed.Value;
                 if (req.SelectedIconName != null)
                     prefs.SelectedIconName = req.SelectedIconName.Trim();
             });

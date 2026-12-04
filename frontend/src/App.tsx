@@ -14,6 +14,8 @@ import { AddGameModal } from './components/modals/AddGameModal';
 import { GameSettingsModal } from './components/modals/GameSettingsModal';
 import { GlobalSettingsModal } from './components/modals/GlobalSettingsModal';
 import { MigrationBannerModal } from './components/modals/MigrationBannerModal';
+import { MissingPayloadModal } from './components/modals/MissingPayloadModal';
+import { PayloadOnboardingModal } from './components/modals/PayloadOnboardingModal';
 import { SignHubModal } from './components/modals/SignHubModal';
 import { useLauncherStore } from './store/useLauncherStore';
 
@@ -116,6 +118,12 @@ export default function App() {
         )}
         {modal === 'migrationPrompt' && (
           <MigrationBannerModal key="migrationPrompt" />
+        )}
+        {modal === 'payloadOnboarding' && (
+          <PayloadOnboardingModal key="payloadOnboarding" />
+        )}
+        {modal === 'missingPayload' && (
+          <MissingPayloadModal key="missingPayload" />
         )}
         {modal === 'signHub' && <SignHubModal key="signHub" />}
       </AnimatePresence>

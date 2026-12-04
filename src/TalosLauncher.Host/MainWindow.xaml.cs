@@ -33,6 +33,7 @@ namespace TalosLauncher.Host
         private readonly bool _startHidden;
         private readonly BridgeDispatcher _bridge;
         private WinForms.NotifyIcon _trayIcon;
+        private TrayMenuWindow _trayMenu;
         private bool _forceClosing;
 
         public MainWindow(bool isElevated, bool startHidden = false)
@@ -338,19 +339,51 @@ namespace TalosLauncher.Host
                 ? new Icon(icoPath)
                 : SystemIcons.Application;
 
-            var menu = new WinForms.ContextMenuStrip();
-            menu.Items.Add("显示主窗口", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
-            menu.Items.Add(new WinForms.ToolStripSeparator());
-            menu.Items.Add("退出 TalosLauncher", null, (_, _) => Dispatcher.Invoke(ForceQuit));
-
             _trayIcon = new WinForms.NotifyIcon
             {
                 Icon = trayIco,
                 Text = "TalosLauncher",
-                ContextMenuStrip = menu,
                 Visible = false
             };
-            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowFromTray);
+            _trayIcon.MouseUp += (_, e) =>
+            {
+                if (e.Button == WinForms.MouseButtons.Right)
+                    Dispatcher.Invoke(ShowTrayMenu);
+            };
+            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(() =>
+            {
+                _trayMenu?.HideMenu();
+                ShowFromTray();
+            });
+        }
+
+        private void ShowTrayMenu()
+        {
+            if (_trayMenu == null)
+            {
+                _trayMenu = new TrayMenuWindow();
+                _trayMenu.ToggleWindowRequested += () =>
+                {
+                    if (IsVisible && WindowState != WindowState.Minimized)
+                        HideToTray();
+                    else
+                        ShowFromTray();
+                };
+                _trayMenu.OpenSettingsRequested += () =>
+                {
+                    ShowFromTray();
+                    _bridge.PushEvent("app:openModal", new
+                    {
+                        modal = "globalSettings",
+                        tab = "general"
+                    });
+                };
+                _trayMenu.ExitRequested += ForceQuit;
+            }
+
+            var isMainVisible = IsVisible && WindowState != WindowState.Minimized;
+            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.1";
+            _trayMenu.ShowNearCursor(isMainVisible, appVersion, _isElevated);
         }
 
         private void OnWindowStateChanged(object sender, EventArgs e)
@@ -375,6 +408,11 @@ namespace TalosLauncher.Host
             }
 
             _bridge.Dispose();
+            if (_trayMenu != null)
+            {
+                _trayMenu.ForceClose();
+                _trayMenu = null;
+            }
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;

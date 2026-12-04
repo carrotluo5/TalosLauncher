@@ -14,6 +14,7 @@ namespace TalosLauncher.Core.Services
         public bool RequireAdminOnStartup { get; set; } = true;
         public int StartupElevationSchemaVersion { get; set; } = 0;
         public bool LegacyImportDismissed { get; set; } = false;
+        public bool PayloadOnboardingDismissed { get; set; } = false;
         public string LegacyImportCompletedAtUtc { get; set; } = "";
         public string AccentMode { get; set; } = "game"; // "game" | "endfield" | "arknights"
     }

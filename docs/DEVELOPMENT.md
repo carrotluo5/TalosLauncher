@@ -50,6 +50,7 @@ Do **not** apply CSS `backdrop-filter: blur(...)` to `.hg-glass` or `.hg-glass-b
 - **Config isolation**: `src/TalosLauncher.Core/Services/LauncherPaths.cs` uses `[ModuleInitializer]` (`EnsureIsolatedConfigDir`) and `Program.Main` explicitly sets `XELLAUNCHER_CONFIG_DIR` to `%LocalAppData%\TalosLauncher` before calling any upstream helper. **Never** write to or mutate `%LocalAppData%\XelLauncher`.
 - **Pinned third-party dependency & tracked CoreCLR GC patch**. `third_party/` is gitignored. The bootstrap script prepares `Hi3Helper.Plugin.Hypergryph` at `7ac7fdb52218a748628c17d986942f0ad09e57c1` with `Hi3Helper.Plugin.Core` at `46ce6102d4bae1daab56748ddb8d1b210e18a970` and `SevenZipExtractor` at `6ab4ad60b069a29c1fe0556ba6c81b983034363b`. It applies the [GC delegate-rooting patch](../patches/Hi3Helper.Plugin.Core-root-export-delegates.patch) to `SharedStatic.cs` so delegates registered by `TryRegisterApiExport<T>` remain alive while their unmanaged function pointers are registered. The build script checks those revisions and the full patch before proceeding. `CoreBootstrap.Initialize()` also calls `PluginDiagnostics.Initialize()` at startup.
 - **Cache clearing and download pause**. Cache clearing acquires the same installation lease as maintenance, validates the paths, and clears the saved preload completion state of channels sharing that installation. Channels sharing a directory receive the same pause state and can resume once cancellation finishes.
+- **Server payload onboarding and missing-payload switch guard**. Installers ship without `load/`. On clean installs (after Xel migration check) when `PayloadOnboardingDismissed` is `false` and `load/` has no online payloads, `PayloadOnboardingModal` offers selective channel downloads or local import. While shared-root channels lack `load/` assets, `TitleBar` promotes a `下载切服资源` pill (without `backdrop-filter`). Before switching servers or applying shared-root payloads, `GameLifecycleService.EnsurePayloadReadyForSwitch` throws `MissingServerPayloadException` (`ErrorCode = "MISSING_SERVER_PAYLOAD"`) instead of silently launching the wrong base client, opening `MissingPayloadModal` for one-click download/import and retry.
 - **Per-channel account selection**. The store records explicit account choices by channel. The launch button and request resolve the same enabled account with a backup. Applying an account or setting a new default clears the previous choice for that channel. With no eligible backup, the game starts using its current session.
 - **Build output & process safety**. The normal host build writes to `D:\Talos\` as `TalosLauncher.exe`. Packaging uses a separate output and leaves the deployed instance in place. Keep `src\TalosLauncher.Host\bin\` out of the workspace and leave user-owned `XelLauncher` and `Hypergryph Launcher` processes running.
 
@@ -96,10 +97,13 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
         AccountManagerModal.tsx        # Saved multi-account switching per channel
         SignHubModal.tsx               # Skland (QR/SMS/Password/Token) & SKPORT sign-in + logs
         MigrationBannerModal.tsx       # One-time non-destructive import from XelLauncher
+        PayloadOnboardingModal.tsx     # First-run selective server payload onboarding
+        MissingPayloadModal.tsx        # Shared-root missing payload interception & retry
 src/
   TalosLauncher.Host/                  # WPF .NET 10 host (Target: net10.0-windows10.0.17763.0, x64)
     Program.cs                         # Entry point, config dir isolation, CLI auto-sign & elevation flags
     MainWindow.xaml(.cs)               # Transparent WPF glass shell + OuterGlassDimmer + ApplyIslandClip + SetOverlayMode
+    TrayMenuWindow.xaml(.cs)           # Native dark WPF tray context flyout (DPI-aware & Alt-Tab hidden)
     AutoSignRunner.cs                  # Headless CLI sign runner
     Assets/talos.ico                   # App & tray icon
     Bridge/BridgeDispatcher.cs         # JSON-RPC request router & push event dispatcher
@@ -137,7 +141,7 @@ third_party/
 - **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
 
 ### Host Push Events (`host -> frontend`)
-`game:statusChanged`, `game:mediaUpdated`, `game:operationProgress`, `payload:progress`, `sign:progress`, `dashboard:updated`, `window:stateChanged`, `app:toast`.
+`game:statusChanged`, `game:mediaUpdated`, `game:operationProgress`, `payload:progress`, `sign:progress`, `dashboard:updated`, `window:stateChanged`, `app:toast`, `app:openModal`.
 
 ---
 
@@ -216,6 +220,7 @@ Key UI test hooks exposed in React (`frontend/src`):
 - `[data-testid="addgame-left-dock"]`, `[data-testid="dock-item-<iconName>"]`, `[data-testid="channel-card-<iconName>"]`
 - `[data-testid="addgame-drag-ghost"]`, `[data-testid="sidebar-drag-ghost"]` (portaled to `document.body`, visually clamped to island bounds)
 - `[data-testid="account-switcher-btn"]`, `[data-testid="account-option-<id>"]` (per-channel `selectedAccountIds`)
+- `[data-testid="payload-prompt-pill"]`, `[data-testid="payload-onboarding-download"]`, `[data-testid="payload-onboarding-dismiss"]`, `[data-testid="missing-payload-download-launch"]`
 - `[data-testid="modal-backdrop"]`, `[data-testid="modal-close-button"]`
 
 ## 6. GitHub Releases and app updates

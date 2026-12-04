@@ -206,5 +206,17 @@ namespace TalosLauncher.Core.Services
             var warnings = new List<string>();
             return XelMigrationService.ImportPayloadDirectory(sourceLoadDir, warnings);
         }
+
+        public static bool ShouldPromptOnboarding(
+            IReadOnlyList<ServerPayloadInfoDto> profiles,
+            bool dismissed,
+            bool migrationPromptPending)
+        {
+            if (dismissed || migrationPromptPending || profiles == null)
+                return false;
+
+            return profiles.Any(p => p.SupportsOnlineUpdate) &&
+                   profiles.All(p => !p.DirectoryExists);
+        }
     }
 }

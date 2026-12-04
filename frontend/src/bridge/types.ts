@@ -223,6 +223,7 @@ export interface AppSettingsDto {
   accentMode: 'game' | 'endfield' | 'arknights';
   enableVideoBackground: boolean;
   requireAdminOnStartup: boolean;
+  payloadOnboardingDismissed: boolean;
   customVideoBgPaths: Record<string, string>;
   selectedIconName: string;
   isElevated: boolean;
@@ -328,8 +329,18 @@ export interface BootStateDto {
   games: GameItemDto[];
   channels: GameChannelDto[];
   migration: LegacyDetectionDto;
+  payloads?: ServerPayloadInfoDto[];
+  shouldPromptPayloadOnboarding?: boolean;
   selectedIconName: string;
   windowState: WindowStateDto;
+}
+
+export interface MissingServerPayloadErrorData {
+  iconName: string;
+  targetLabel: string;
+  baseChannelLabel: string;
+  payloadDirectoryName: string;
+  supportsOnlineUpdate: boolean;
 }
 
 export interface ToastMessage {

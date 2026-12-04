@@ -110,6 +110,28 @@ namespace TalosLauncher.Host.Bridge
                 else if (req.Method == "app.getBootState" && Interlocked.Exchange(ref _startupMaintenanceStarted, 1) == 0)
                     _ = Task.Run(_appUpdates.CompleteSuccessfulStartup);
             }
+            catch (MissingServerPayloadException missing)
+            {
+                LogHelper.LogError(missing, $"RPC:{req?.Method ?? "unknown"}");
+                if (req != null && !string.IsNullOrEmpty(req.Id))
+                {
+                    SendResponse(new RpcResponse
+                    {
+                        Id = req.Id,
+                        Ok = false,
+                        Error = missing.Message,
+                        ErrorCode = "MISSING_SERVER_PAYLOAD",
+                        ErrorData = new
+                        {
+                            iconName = missing.IconName,
+                            targetLabel = missing.TargetLabel,
+                            baseChannelLabel = missing.BaseChannelLabel,
+                            payloadDirectoryName = missing.PayloadDirectoryName,
+                            supportsOnlineUpdate = missing.SupportsOnlineUpdate
+                        }
+                    });
+                }
+            }
             catch (Exception ex)
             {
                 LogHelper.LogError(ex, $"RPC:{req?.Method ?? "unknown"}");
@@ -152,6 +174,11 @@ namespace TalosLauncher.Host.Bridge
                     var games = GameCatalogService.ListConfiguredGames();
                     var channels = GameCatalogService.ListAvailableChannels();
                     var migration = XelMigrationService.DetectLegacyInstallation();
+                    var payloads = ServerPayloadService.ListProfiles();
+                    var shouldPromptPayloadOnboarding = ServerPayloadService.ShouldPromptOnboarding(
+                        payloads,
+                        settings.PayloadOnboardingDismissed,
+                        migration.ShouldPromptImport);
                     var selected = !string.IsNullOrWhiteSpace(settings.SelectedIconName) &&
                                    games.Any(g => string.Equals(g.IconName, settings.SelectedIconName, StringComparison.OrdinalIgnoreCase))
                         ? settings.SelectedIconName
@@ -180,6 +207,8 @@ namespace TalosLauncher.Host.Bridge
                         games,
                         channels,
                         migration,
+                        payloads,
+                        shouldPromptPayloadOnboarding,
                         selectedIconName = selected,
                         windowState = _window.GetWindowStateDto()
                     };

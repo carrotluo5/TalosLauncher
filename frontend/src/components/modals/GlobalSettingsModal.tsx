@@ -129,14 +129,14 @@ export function GlobalSettingsModal() {
 
   const renderToggle = (
     title: string,
-    desc: string,
     checked: boolean,
     onChange: (val: boolean) => void,
+    hint?: string,
   ) => (
     <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.025] px-4 py-3 transition hover:border-white/15">
       <div className="min-w-0">
         <div className="text-sm font-medium text-white">{title}</div>
-        <div className="mt-0.5 text-xs text-zinc-400">{desc}</div>
+        {hint && <div className="mt-0.5 text-xs text-zinc-400">{hint}</div>}
       </div>
       <input
         type="checkbox"
@@ -149,8 +149,7 @@ export function GlobalSettingsModal() {
 
   return (
     <ModalShell
-      title="TalosLauncher 设置与工具"
-      subtitle={`独立配置目录：${settings.configDir}`}
+      title="设置"
       widthClass="w-[860px]"
       onClose={closeModal}
     >
@@ -186,26 +185,22 @@ export function GlobalSettingsModal() {
           {tab === 'general' && (
             <div className="flex flex-col gap-3">
               {renderToggle(
-                '共用游戏目录启用硬链接运行时',
-                '同一游戏多渠道共用客户端时，通过 NTFS 硬链接独立目录启动，避免反复复制覆盖。',
+                '共用目录启用硬链接运行时',
                 settings.useHardLink,
                 (v) => void updateSettings({ useHardLink: v }),
               )}
               {renderToggle(
-                '启动游戏后隐藏至系统托盘（退出后自动恢复）',
-                '游戏运行时释放 WebView2 渲染内存，游戏关闭后自动拉起启动器窗口。',
+                '启动游戏后隐藏至托盘',
                 settings.hideToTrayOnLaunch,
                 (v) => void updateSettings({ hideToTrayOnLaunch: v }),
               )}
               {renderToggle(
-                '启动游戏后直接关闭启动器',
-                '启动完成并创建父进程桥接后立即退出启动器进程。',
+                '启动游戏后关闭启动器',
                 settings.closeAfterLaunch,
                 (v) => void updateSettings({ closeAfterLaunch: v }),
               )}
               {renderToggle(
-                '显示系统托盘图标 & 关闭最小化到托盘',
-                '点击右上角关闭按钮时驻留托盘（挂起 WebView2 降低内存）。',
+                '关闭窗口时最小化到托盘',
                 settings.minimizeToTray,
                 (v) =>
                   void updateSettings({
@@ -214,14 +209,13 @@ export function GlobalSettingsModal() {
                   }),
               )}
               {renderToggle(
-                '启动时自动请求管理员权限 (UAC)',
-                '默认开启（对齐 XelLauncher）。终末地官方父进程桥接、游玩时长统计与 NTFS 硬链接运行时均需管理员权限（下次启动生效）。',
+                '启动时请求管理员权限 (UAC)',
                 settings.requireAdminOnStartup,
                 (v) => void updateSettings({ requireAdminOnStartup: v }),
+                '重启生效',
               )}
               {renderToggle(
-                '归档官方启动器高清封面与公告横幅',
-                '在缓存封面时同步保存 PNG 与 WebP 归档副本。',
+                '归档官方封面与公告横幅',
                 settings.archiveLauncherImages,
                 (v) => void updateSettings({ archiveLauncherImages: v }),
               )}
@@ -233,7 +227,7 @@ export function GlobalSettingsModal() {
                   className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>打开配置目录</span>
+                  <span>配置目录</span>
                 </button>
                 <button
                   type="button"
@@ -241,7 +235,7 @@ export function GlobalSettingsModal() {
                   className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>打开切服资源目录 (load/)</span>
+                  <span>切服资源目录</span>
                 </button>
                 {!windowState.isElevated && (
                   <button
@@ -250,7 +244,7 @@ export function GlobalSettingsModal() {
                     className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/12 px-3 py-2 text-xs text-amber-200 hover:bg-amber-400/22"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" />
-                    <span>立即以管理员身份重启</span>
+                    <span>管理员重启</span>
                   </button>
                 )}
               </div>
@@ -260,12 +254,11 @@ export function GlobalSettingsModal() {
           {tab === 'payloads' && (
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.025] p-3">
-                <div className="text-xs text-zinc-300">
-                  直连鹰角/Gryphline 官方接口更新切服资源；Steam 渠道需本地提供{' '}
+                <div className="text-xs text-zinc-400">
+                  Steam 需自备{' '}
                   <code className="rounded bg-black/50 px-1 py-0.5 text-zinc-200">
                     load\EndSteam
                   </code>
-                  。
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <button
@@ -348,7 +341,7 @@ export function GlobalSettingsModal() {
                               ? `${prog.stage} ${prog.currentFile}`
                               : p.directoryExists
                                 ? `v${p.version || '?'} · ${p.fileCount} 文件 · ${formatBytes(p.totalBytes)}`
-                                : '本地暂无资源文件'}
+                                : '未拉取'}
                           </div>
                         </div>
                       </div>
@@ -377,7 +370,7 @@ export function GlobalSettingsModal() {
                               void handleUpdateAllPayloads([p.iconName])
                             }
                             className="rounded-lg border border-white/12 bg-white/5 p-1.5 text-zinc-200 hover:bg-white/12 disabled:opacity-40"
-                            title="单独检查更新"
+                            title="检查更新"
                           >
                             <RefreshCw className="h-3.5 w-3.5" />
                           </button>
@@ -391,49 +384,45 @@ export function GlobalSettingsModal() {
           )}
 
           {tab === 'migration' && (
-            <div className="flex flex-col gap-4">
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-xs leading-relaxed text-zinc-300">
-                <div className="font-semibold text-white">
-                  无损导入 XelLauncher 配置、账号备份与切服资源
-                </div>
-                <div className="mt-1 text-zinc-400">
-                  源配置路径：{migration?.configPath || '%LocalAppData%\\XelLauncher\\config.json'}
-                </div>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs text-zinc-400">
+                <span className="truncate font-mono-tech">
+                  {migration?.configPath || '%LocalAppData%\\XelLauncher\\config.json'}
+                </span>
                 {migration?.alreadyImportedAtUtc && (
-                  <div className="mt-1.5 flex items-center gap-1.5 text-emerald-300">
+                  <span className="flex shrink-0 items-center gap-1.5 text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>上次导入时间：{migration.alreadyImportedAtUtc}</span>
-                  </div>
+                    <span>已导入</span>
+                  </span>
                 )}
               </div>
 
               <div className="flex flex-col gap-2">
                 {renderToggle(
-                  '导入游戏配置与路径绑定 (config.json)',
-                  migration?.configExists
-                    ? `检测到 ${migration.configuredGamesCount} 个游戏条目`
-                    : '未检测到原版配置文件',
+                  '游戏配置 (config.json)',
                   migConfig,
                   setMigConfig,
+                  migration?.configExists
+                    ? `检测到 ${migration.configuredGamesCount} 项`
+                    : '未检测到',
                 )}
                 {renderToggle(
-                  '导入账号登录快照与游玩时长',
-                  `检测到 ${migration?.accountBackupCount ?? 0} 份账号快照`,
+                  '账号快照与游玩时长',
                   migAccounts && migPlaytime,
                   (v) => {
                     setMigAccounts(v);
                     setMigPlaytime(v);
                   },
+                  `${migration?.accountBackupCount ?? 0} 份快照`,
                 )}
                 {renderToggle(
-                  '导入已缓存高清封面与公告横幅',
-                  migration?.hasCovers ? '检测到缓存封面图片' : '无缓存图片',
+                  '封面与公告缓存',
                   migCovers,
                   setMigCovers,
+                  migration?.hasCovers ? '已检测' : '无',
                 )}
                 {renderToggle(
-                  '复制本地切服资源目录 (load/)',
-                  '含 ArkOfficial / EndOfficial / EndSteam 等全部已下载切服资源',
+                  '切服资源目录 (load/)',
                   migPayloads,
                   setMigPayloads,
                 )}
@@ -445,7 +434,7 @@ export function GlobalSettingsModal() {
                     type="text"
                     value={migLoadPath}
                     onChange={(e) => setMigLoadPath(e.target.value)}
-                    placeholder="选择原 XelLauncher 的 load 目录..."
+                    placeholder="原 XelLauncher 的 load 目录路径..."
                     className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white font-mono-tech outline-none focus:border-white/35"
                   />
                   <button
@@ -476,36 +465,33 @@ export function GlobalSettingsModal() {
                   }}
                 >
                   <ArrowDownToLine className="h-4 w-4" />
-                  <span>{migBusy ? '导入中...' : '立即无损迁移'}</span>
+                  <span>{migBusy ? '导入中...' : '开始迁移'}</span>
                 </button>
               </div>
             </div>
           )}
 
           {tab === 'appearance' && (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-2">
                 <div className="text-xs font-semibold text-zinc-200">
-                  全局强调色体系
+                  主题强调色
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   {[
                     {
                       id: 'game' as const,
-                      label: '跟随当前游戏',
-                      desc: '终末地黄 / 方舟青蓝',
+                      label: '跟随游戏',
                       swatch: 'linear-gradient(135deg,#FDFC00,#22BBFF)',
                     },
                     {
                       id: 'endfield' as const,
-                      label: '终末地工业黄',
-                      desc: '#FDFC00 官方工业亮黄',
+                      label: '终末地黄',
                       swatch: '#FDFC00',
                     },
                     {
                       id: 'arknights' as const,
-                      label: '罗德岛晴空蓝',
-                      desc: '#22BBFF 官方战术天蓝',
+                      label: '罗德岛蓝',
                       swatch: '#22BBFF',
                     },
                   ].map((opt) => {
@@ -530,9 +516,6 @@ export function GlobalSettingsModal() {
                         <div className="text-xs font-semibold text-white">
                           {opt.label}
                         </div>
-                        <div className="text-[11px] text-zinc-400">
-                          {opt.desc}
-                        </div>
                       </button>
                     );
                   })}
@@ -541,21 +524,18 @@ export function GlobalSettingsModal() {
 
               {renderToggle(
                 '显示游戏数据面板',
-                '在主界面右上方显示游玩时长、实时理智、日常及周常进度卡片',
                 settings.showGameData,
                 (v) => void updateSettings({ showGameData: v }),
               )}
 
               {renderToggle(
-                '启用自定义动态视频背景',
-                '当在对应游戏设置中绑定 MP4 / WebM 视频时自动循环播放',
+                '启用自定义视频背景',
                 settings.enableVideoBackground,
                 (v) => void updateSettings({ enableVideoBackground: v }),
               )}
 
               {renderToggle(
                 '隐藏右侧快捷工具栏',
-                '保持主视觉更简洁（游戏设置和校验仍可从右下角菜单打开）',
                 settings.hideToolSidebar,
                 (v) => void updateSettings({ hideToolSidebar: v }),
               )}
@@ -612,23 +592,20 @@ export function GlobalSettingsModal() {
 
           {tab === 'about' && (
             <div className="flex flex-col gap-4 text-xs leading-relaxed text-zinc-300">
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
                 <div className="text-base font-bold text-white">
                   TalosLauncher v{settings.appVersion}
                 </div>
-                <p className="mt-1 text-zinc-400">
-                  基于 .NET 10 + WPF WebView2 + React / Tailwind CSS 构建的鹰角多服现代启动器，原生支持 Per-Monitor V2 与 4K 高分屏无裁切显示。
-                </p>
+                <span className="rounded bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-300">
+                  Apache-2.0
+                </span>
               </div>
 
               <AppUpdatePanel />
 
-              <div className="rounded-xl border border-white/10 bg-white/[0.025] p-4 flex flex-col gap-2">
-                <div className="font-semibold text-white">开源协议与致谢</div>
-                <p className="text-zinc-400">
-                  本项目遵循 <strong>Apache License 2.0</strong> 开源。
-                </p>
-                <div className="flex flex-wrap gap-3 pt-1">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
+                <div className="font-semibold text-white">致谢</div>
+                <div className="flex flex-wrap gap-4">
                   <button
                     type="button"
                     onClick={() =>
@@ -638,7 +615,7 @@ export function GlobalSettingsModal() {
                     }
                     className="flex items-center gap-1 text-sky-300 hover:underline"
                   >
-                    <span>lTinchl/Xel-Launcher (Apache 2.0)</span>
+                    <span>Xel-Launcher</span>
                     <ExternalLink className="h-3 w-3" />
                   </button>
                   <button
@@ -650,7 +627,7 @@ export function GlobalSettingsModal() {
                     }
                     className="flex items-center gap-1 text-sky-300 hover:underline"
                   >
-                    <span>Hi3Helper.Plugin.Hypergryph (MIT)</span>
+                    <span>Hi3Helper.Plugin.Hypergryph</span>
                     <ExternalLink className="h-3 w-3" />
                   </button>
                 </div>
