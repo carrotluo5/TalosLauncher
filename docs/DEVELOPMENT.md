@@ -143,6 +143,8 @@ third_party/
 - **Payloads / Migration / Settings / Logs**: `payloads.list`, `payloads.setAutoUpdate`, `payloads.update`, `payloads.cancel`, `payloads.importFromDir`, `migration.detect`, `migration.dismiss`, `migration.import`, `settings.get`, `settings.update`, `settings.openDir`, `logs.get`
 - **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
 
+`games.stop` takes a channel `iconName` and waits for the matched game process to exit. `games.getStatus` returns `canStop` for the channel that owns the running game. Shared-directory peers can remain visible as running while their stop action is disabled.
+
 ### Host Push Events (`host -> frontend`)
 `game:statusChanged`, `game:mediaUpdated`, `game:operationProgress`, `payload:progress`, `sign:progress`, `dashboard:updated`, `window:stateChanged`, `app:toast`, `app:openModal`.
 

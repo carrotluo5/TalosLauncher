@@ -93,6 +93,7 @@ namespace TalosLauncher.Core.Models
         public bool HasPreload { get; set; }
         public bool PreloadCompleted { get; set; }
         public bool IsRunning { get; set; }
+        public bool CanStop { get; set; }
         public bool CanPause { get; set; }
         public string LocalVersion { get; set; } = "";
         public string RemoteVersion { get; set; } = "";

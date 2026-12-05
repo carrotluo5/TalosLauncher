@@ -375,6 +375,9 @@ namespace TalosLauncher.Host.Bridge
                     return true;
                 }
 
+                case "games.stop":
+                    return await GameLifecycleService.StopAsync(RequireString(args, "iconName")).ConfigureAwait(false);
+
                 case "games.startUpdate":
                 {
                     var iconName = RequireString(args, "iconName");
@@ -730,9 +733,6 @@ namespace TalosLauncher.Host.Bridge
                         break;
                     case "hideToTray":
                         _window.HideToTray();
-                        break;
-                    case "minimize":
-                        _window.WindowState = System.Windows.WindowState.Minimized;
                         break;
                 }
             });

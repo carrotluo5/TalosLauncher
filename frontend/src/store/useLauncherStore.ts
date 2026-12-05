@@ -90,6 +90,7 @@ interface LauncherState {
   payloadProgress: Record<string, PayloadProgressEvent>;
   speedHistory: Record<string, number[]>;
   launchBusy: Record<string, boolean>;
+  stopBusy: Record<string, boolean>;
   windowState: WindowStateDto;
   modal: ModalKind;
   missingPayloadPrompt: (MissingServerPayloadErrorData & { message: string }) | null;
@@ -106,6 +107,7 @@ interface LauncherState {
   setSelectedAccountId: (iconName: string, accountId: string) => void;
   setDefaultAccount: (iconName: string, accountId: string, apply: boolean) => Promise<void>;
   launchGame: (iconName: string) => Promise<void>;
+  stopGame: (iconName: string) => Promise<void>;
   startUpdate: (iconName: string) => Promise<void>;
   pauseUpdate: (iconName: string) => Promise<void>;
   startPreload: (iconName: string) => Promise<void>;
@@ -192,6 +194,15 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
   const accountReads = new Map<string, Promise<void>>();
   const accountDefaultChanges = new Map<string, Promise<void>>();
   const pendingPauses = new Set<string>();
+
+  async function refreshCachedStatus(iconName: string) {
+    try {
+      const status = await rpc<GameStatusDto>('games.getStatus', { iconName });
+      set((s) => ({ statuses: { ...s.statuses, [iconName]: status } }));
+    } catch {
+      // The host will publish the next available status update.
+    }
+  }
 
   function saveAccountState(iconName: string, accountState: AccountStateDto, useDefault = false) {
     set((s) => {
@@ -346,6 +357,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     payloadProgress: {},
     speedHistory: {},
     launchBusy: {},
+    stopBusy: {},
     windowState: { isMaximized: false, isElevated: false },
     modal: null,
     missingPayloadPrompt: null,
@@ -483,8 +495,8 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     },
 
     launchGame: async (iconName) => {
-      const { games, launchBusy } = get();
-      if (launchBusy[iconName]) return;
+      const { games, launchBusy, stopBusy } = get();
+      if (launchBusy[iconName] || stopBusy[iconName]) return;
       set((s) => ({ launchBusy: { ...s.launchBusy, [iconName]: true } }));
       try {
         const game = games.find((g) => g.iconName === iconName);
@@ -499,9 +511,12 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
           accountId = resolveEffectiveAccountId(accounts[iconName], selectedAccountIds[iconName]);
         }
         await rpc('games.launch', { iconName, accountId });
-        const nextGames = await rpc<GameItemDto[]>('games.list');
+        const [nextGames] = await Promise.all([
+          rpc<GameItemDto[]>('games.list'),
+          refreshCachedStatus(iconName),
+        ]);
         set({ games: nextGames });
-        await get().refreshStatus(iconName);
+        void get().refreshStatus(iconName);
         void get().loadDashboard(iconName);
       } catch (err) {
         if (
@@ -523,6 +538,22 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
         get().pushToast('error', err instanceof Error ? err.message : String(err));
       } finally {
         set((s) => ({ launchBusy: { ...s.launchBusy, [iconName]: false } }));
+      }
+    },
+
+    stopGame: async (iconName) => {
+      const { launchBusy, stopBusy, statuses } = get();
+      if (launchBusy[iconName] || stopBusy[iconName] || !statuses[iconName]?.canStop) return;
+      set((s) => ({ stopBusy: { ...s.stopBusy, [iconName]: true } }));
+      try {
+        if (!(await rpc<boolean>('games.stop', { iconName }))) {
+          get().pushToast('info', '游戏进程已退出。');
+        }
+      } catch (err) {
+        get().pushToast('error', err instanceof Error ? err.message : String(err));
+      } finally {
+        await refreshCachedStatus(iconName);
+        set((s) => ({ stopBusy: { ...s.stopBusy, [iconName]: false } }));
       }
     },
 

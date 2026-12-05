@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Settings2,
   ShieldCheck,
+  Square,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -33,9 +34,11 @@ export function LaunchCommandBar() {
   const selectedAccountIds = useLauncherStore((s) => s.selectedAccountIds);
   const setSelectedAccountId = useLauncherStore((s) => s.setSelectedAccountId);
   const launchBusy = useLauncherStore((s) => s.launchBusy);
+  const stopBusy = useLauncherStore((s) => s.stopBusy);
   const speedHistory = useLauncherStore((s) => s.speedHistory);
 
   const launchGame = useLauncherStore((s) => s.launchGame);
+  const stopGame = useLauncherStore((s) => s.stopGame);
   const startUpdate = useLauncherStore((s) => s.startUpdate);
   const pauseUpdate = useLauncherStore((s) => s.pauseUpdate);
   const startPreload = useLauncherStore((s) => s.startPreload);
@@ -66,16 +69,23 @@ export function LaunchCommandBar() {
 
   if (!game) return null;
 
-  const isBusy = Boolean(launchBusy[game.iconName]);
+  const isLaunching = Boolean(launchBusy[game.iconName]);
+  const isStopping = Boolean(stopBusy[game.iconName]);
   const state = status?.state ?? (game.rootPath ? 'ready' : 'unknown');
   const isDownloading = state === 'downloading';
   const isPausing = state === 'pausing';
   const isRepairing = state === 'repairing';
   const isRunning = state === 'running' || Boolean(status?.isRunning);
+  const canStop = isRunning && Boolean(status?.canStop);
   const isConflict = state === 'conflict';
 
   const handlePrimaryClick = () => {
-    if (isBusy || isRunning || isRepairing || isPausing) return;
+    if (isLaunching || isStopping) return;
+    if (isRunning) {
+      if (canStop) void stopGame(game.iconName);
+      return;
+    }
+    if (isRepairing || isPausing) return;
     if (isConflict) {
       openModal('gameSettings');
       return;
@@ -95,19 +105,19 @@ export function LaunchCommandBar() {
   };
 
   const renderPrimaryContent = () => {
-    if (isBusy) {
+    if (isLaunching || isStopping) {
       return (
         <>
           <Loader2 className="h-5 w-5 animate-spin" />
-          <span>启动处理中...</span>
+          <span>{isStopping ? '正在停止...' : '启动处理中...'}</span>
         </>
       );
     }
     if (isRunning) {
       return (
         <>
-          <Play className="h-5 w-5" />
-          <span>游戏运行中</span>
+          {canStop ? <Square className="h-5 w-5" /> : <Play className="h-5 w-5" />}
+          <span>{canStop ? '停止游戏' : '游戏运行中'}</span>
         </>
       );
     }
@@ -192,14 +202,12 @@ export function LaunchCommandBar() {
     game.supportsAccountSwitch && game.accountSwitchEnabled;
   const showPreload = Boolean(status?.hasPreload);
   const samples = speedHistory[game.iconName] ?? [];
-  const primaryDisabled =
-    isBusy || isRunning || isRepairing || isPausing || (isDownloading && !status?.canPause);
-  const pillBg = isConflict
-    ? '#EF4444'
-    : isRunning
-      ? '#10B981'
-      : 'var(--accent)';
-  const pillFg = isConflict || isRunning ? '#FFFFFF' : 'var(--accent-fg)';
+  const primaryDisabled = isLaunching || isStopping || (isRunning
+    ? !canStop
+    : isRepairing || isPausing || (isDownloading && !status?.canPause));
+  const showStopStyle = canStop || isStopping;
+  const pillBg = showStopStyle ? '#B91C1C' : isConflict ? '#EF4444' : isRunning ? '#10B981' : 'var(--accent)';
+  const pillFg = showStopStyle || isConflict || isRunning ? '#FFFFFF' : 'var(--accent-fg)';
 
   return (
     <div className="relative z-20 flex flex-col items-end gap-2.5">
@@ -365,6 +373,7 @@ export function LaunchCommandBar() {
           <button
             type="button"
             disabled={primaryDisabled}
+            title={canStop ? '强制停止当前游戏进程' : undefined}
             onClick={handlePrimaryClick}
             className="flex h-full flex-1 items-center justify-center gap-2.5 rounded-l-full pl-3.5 pr-2 text-[16px] font-bold tracking-wide whitespace-nowrap transition hover:brightness-105 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-65"
           >

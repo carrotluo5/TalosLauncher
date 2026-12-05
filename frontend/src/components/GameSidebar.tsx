@@ -29,7 +29,7 @@ export function GameSidebar() {
         {/* Top Talos planet emblem (drag handle) */}
         <div
           className="relative flex w-full cursor-default items-center justify-center pb-2"
-          title={`TalosLauncher v${settings?.appVersion ?? '0.2.2'}${windowState.isElevated ? ' (管理员)' : ''}`}
+          title={`TalosLauncher v${settings?.appVersion ?? '0.2.3'}${windowState.isElevated ? ' (管理员)' : ''}`}
           onMouseDown={(e) => {
             if (e.button === 0) void rpc('window.startDrag');
           }}

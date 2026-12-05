@@ -398,7 +398,7 @@ namespace TalosLauncher.Host
             }
 
             var isMainVisible = IsVisible && WindowState != WindowState.Minimized;
-            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.2";
+            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.3";
             _trayMenu.ShowNearCursor(isMainVisible, appVersion, _isElevated);
         }
 

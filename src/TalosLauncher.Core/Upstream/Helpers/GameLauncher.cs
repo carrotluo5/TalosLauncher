@@ -1,11 +1,13 @@
 // Modified for TalosLauncher (2026): Removed unused System.Windows.Forms import so Core stays decoupled from WinForms.
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
@@ -13,8 +15,9 @@ namespace XelLauncher.Helpers
 {
     public static class GameLauncher
     {
+        private const uint ProcessQueryLimitedInformation = 0x1000;
         private static readonly object RunningGamesLock = new();
-        private static readonly Dictionary<string, Process> LaunchedGames =
+        private static readonly Dictionary<string, (Process Process, string IconName)> LaunchedGames =
             new(StringComparer.OrdinalIgnoreCase);
 
         public static string GetPayloadDirPath(string iconName)
@@ -172,11 +175,7 @@ namespace XelLauncher.Helpers
             }
 
             if (EndfieldLauncher.Supports(iconName))
-            {
-                var process = await EndfieldLauncher.StartAsync(rootPath, launchArgs, iconName);
-                TrackLaunchedGame(exePath, process);
-                return process;
-            }
+                return await EndfieldLauncher.StartAsync(rootPath, launchArgs, iconName);
 
             using var started = Process.Start(new ProcessStartInfo
             {
@@ -198,8 +197,7 @@ namespace XelLauncher.Helpers
             string expectedPath;
             try
             {
-                var executable = isEndfield ? "Endfield.exe" : "Arknights.exe";
-                expectedPath = Path.GetFullPath(Path.Combine(rootPath, executable));
+                expectedPath = GetGameExecutablePath(rootPath, isEndfield);
             }
             catch
             {
@@ -212,13 +210,13 @@ namespace XelLauncher.Helpers
                 {
                     try
                     {
-                        if (!launched.HasExited)
-                            return Process.GetProcessById(launched.Id);
+                        if (!launched.Process.HasExited)
+                            return Process.GetProcessById(launched.Process.Id);
                     }
                     catch (InvalidOperationException) { }
                     catch (ArgumentException) { }
                     LaunchedGames.Remove(expectedPath);
-                    launched.Dispose();
+                    launched.Process.Dispose();
                 }
             }
 
@@ -252,22 +250,76 @@ namespace XelLauncher.Helpers
             return match;
         }
 
-        private static void TrackLaunchedGame(string executable, Process process)
+        internal static void TrackLaunchedGame(string rootPath, bool isEndfield, string iconName, Process process)
         {
-            var path = Path.GetFullPath(executable);
+            var path = GetGameExecutablePath(rootPath, isEndfield);
+            var trackedProcess = Process.GetProcessById(process.Id);
             lock (RunningGamesLock)
             {
                 if (LaunchedGames.TryGetValue(path, out var previous))
-                    previous.Dispose();
+                    previous.Process.Dispose();
                 // Keep our own process handle: the launch UI disposes its Process
                 // after the game exits or when it closes.
-                LaunchedGames[path] = Process.GetProcessById(process.Id);
+                LaunchedGames[path] = (trackedProcess, iconName);
             }
         }
 
+        internal static string GetTrackedGameChannel(string rootPath, bool isEndfield, Process process)
+        {
+            var path = GetGameExecutablePath(rootPath, isEndfield);
+            lock (RunningGamesLock)
+            {
+                return LaunchedGames.TryGetValue(path, out var launched) &&
+                       launched.Process.Id == process.Id && !launched.Process.HasExited
+                    ? launched.IconName
+                    : null;
+            }
+        }
+
+        internal static async Task<bool> StopGameProcessAsync(string rootPath, bool isEndfield, Process process)
+        {
+            if (process.HasExited) return false;
+
+            // Keep a native handle alive through termination so Windows cannot recycle this PID.
+            using var identityHandle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id);
+            if (identityHandle.IsInvalid)
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (process.HasExited) return false;
+                throw new Win32Exception(error);
+            }
+
+            var actualPath = GetProcessImagePath(identityHandle);
+            if (!SharedRootManager.PathsEqual(actualPath, GetGameExecutablePath(rootPath, isEndfield)))
+            {
+                if (process.HasExited) return false;
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Stop.TargetChanged"));
+            }
+
+            try { process.Kill(entireProcessTree: false); }
+            catch (InvalidOperationException) when (process.HasExited) { return false; }
+            catch (Win32Exception) when (process.HasExited) { return false; }
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try { await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                throw new TimeoutException(Localizer.GetRequiredString("App.Game.Stop.Timeout"));
+            }
+            return true;
+        }
+
+        private static string GetGameExecutablePath(string rootPath, bool isEndfield) =>
+            Path.GetFullPath(Path.Combine(rootPath, isEndfield ? "Endfield.exe" : "Arknights.exe"));
+
         private static string GetProcessImagePath(Process process)
         {
-            using var handle = OpenProcess(0x1000, false, process.Id);
+            using var handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id);
+            return GetProcessImagePath(handle);
+        }
+
+        private static string GetProcessImagePath(SafeProcessHandle handle)
+        {
             if (handle.IsInvalid) return null;
             var path = new StringBuilder(32768);
             int length = path.Capacity;

@@ -1,8 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Hi3Helper.Hypergryph.Core.Management;
 using Hi3Helper.Plugin.Core.Management;
 using SixLabors.ImageSharp;
@@ -462,6 +464,73 @@ namespace TalosLauncher.Core.Tests
             GameLifecycleService.EnsureElevationForLaunch("SteamEndfield", isElevated: false);
             GameLifecycleService.EnsureElevationForLaunch("Arknights", isElevated: false);
             GameLifecycleService.EnsureElevationForLaunch("BiliArknights", isElevated: false);
+        }
+
+        [Fact]
+        public async Task GameStop_RejectsSharedPeerAndLeavesSameNamedProcessAtAnotherPathRunning()
+        {
+            var temp = Path.Combine(Path.GetTempPath(), "talos-stop-" + Guid.NewGuid().ToString("N"));
+            var targetPath = Path.Combine(temp, "target");
+            var otherPath = Path.Combine(temp, "other");
+            var official = GameChannelCatalog.Get("Arknights");
+            var bili = GameChannelCatalog.Get("BiliArknights");
+            try
+            {
+                using var target = StartGameProcessFixture(targetPath);
+                using var other = StartGameProcessFixture(otherPath);
+                try
+                {
+                    var cfg = new AppConfig
+                    {
+                        Games = new()
+                        {
+                            new() { IconName = official.IconName, RootPath = targetPath },
+                            new() { IconName = bili.IconName, RootPath = targetPath }
+                        }
+                    };
+                    GameLauncher.TrackLaunchedGame(targetPath, false, official.IconName, target);
+                    Assert.True(GameStatusService.IsStopTarget(cfg, official, targetPath, targetPath, target, verifySharedBase: true));
+                    Assert.False(GameStatusService.IsStopTarget(cfg, bili, targetPath, targetPath, target, verifySharedBase: true));
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        GameLauncher.StopGameProcessAsync(targetPath, false, other));
+                    using var resolved = GameLauncher.FindRunningGameProcess(targetPath, isEndfield: false);
+                    Assert.NotNull(resolved);
+                    Assert.Equal(target.Id, resolved.Id);
+                    Assert.True(await GameLauncher.StopGameProcessAsync(targetPath, false, resolved));
+                    Assert.True(target.HasExited);
+                    Assert.False(other.HasExited);
+                    Assert.False(await GameLauncher.StopGameProcessAsync(targetPath, false, resolved));
+                    Assert.False(GameLauncher.IsGameRunningFromDirectory(targetPath, isEndfield: false));
+                }
+                finally
+                {
+                    foreach (var fixture in new[] { target, other })
+                    {
+                        if (!fixture.HasExited) fixture.Kill();
+                        fixture.WaitForExit(5000);
+                    }
+                }
+            }
+            finally
+            {
+                Directory.Delete(temp, recursive: true);
+            }
+        }
+
+        private static Process StartGameProcessFixture(string directory)
+        {
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "Arknights.exe");
+            File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), path);
+            return Process.Start(new ProcessStartInfo(path, "/d /q")
+            {
+                WorkingDirectory = directory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            }) ?? throw new InvalidOperationException("Could not start a test process.");
         }
 
         [Fact]

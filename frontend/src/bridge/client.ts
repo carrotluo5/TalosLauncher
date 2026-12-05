@@ -205,6 +205,7 @@ const PREVIEW_ARKNIGHTS_COVER =
 
 let mockShowGameData = true;
 let mockGameDataExpanded = false;
+const mockRunningGames = new Set<string>();
 const mockRoleIdx: Record<string, number> = { Endfield: 0, Arknights: 0 };
 
 const PREVIEW_BANNER_2 =
@@ -661,7 +662,7 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
         customVideoBgPaths: {},
         selectedIconName: 'Endfield',
         isElevated: false,
-        appVersion: '0.2.2',
+        appVersion: '0.2.3',
         configDir: 'C:\\Users\\Preview\\AppData\\Local\\TalosLauncher',
         payloadDir: 'D:\\TalosLauncher\\load',
         logsDir: 'D:\\TalosLauncher\\logs',
@@ -834,14 +835,16 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
   if (method === 'games.getStatus' || method === 'games.refreshStatus') {
     const iconName = (params?.iconName as string) || 'Endfield';
     const isEndfield = iconName.includes('End');
+    const isRunning = mockRunningGames.has(iconName);
     const st: GameStatusDto = {
       iconName,
-      state: 'ready',
+      state: isRunning ? 'running' : 'ready',
       isInstalled: true,
       hasUpdate: false,
       hasPreload: false,
       preloadCompleted: false,
-      isRunning: false,
+      isRunning,
+      canStop: isRunning,
       canPause: false,
       localVersion: isEndfield ? '1.7.2' : '2.5.60',
       remoteVersion: isEndfield ? '1.7.2' : '2.5.60',
@@ -1017,7 +1020,11 @@ function mockRpc(method: string, params?: Record<string, unknown>): unknown {
         },
       );
     }
+    if (game) mockRunningGames.add(iconName);
     return true;
+  }
+  if (method === 'games.stop') {
+    return mockRunningGames.delete(String(params?.iconName ?? ''));
   }
 
   if (method === 'payloads.list') return [...mockPayloads];

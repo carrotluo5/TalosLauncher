@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -47,7 +48,7 @@ namespace TalosLauncher.Core.Services
 
         public static event Action<OperationProgressEvent> OperationProgress;
         public static event Action<string, string> ToastRequested; // kind, message
-        public static event Action<string> PostLaunchWindowActionRequested; // "minimize" | "hideToTray" | "close"
+        public static event Action<string> PostLaunchWindowActionRequested; // "hideToTray" | "close"
         public static event Action RestoreWindowRequested;
 
         public static async Task LaunchAsync(
@@ -252,7 +253,9 @@ namespace TalosLauncher.Core.Services
                 if (gameProc == null)
                     throw new TimeoutException(Localizer.GetRequiredString("App.Game.ProcessNotDetected"));
 
+                GameLauncher.TrackLaunchedGame(launchPath, isEndfield, canonical, gameProc);
                 GamePlaytime.Track(gameProc, channel.GameId);
+                GameStatusService.PublishPathStatuses(path);
                 accountDetection?.Start(gameProc);
                 detectionStarted = accountDetection != null;
 
@@ -276,8 +279,9 @@ namespace TalosLauncher.Core.Services
                 }
                 else
                 {
-                    PostLaunchWindowActionRequested?.Invoke(latestCfg.HideToTrayOnLaunch ? "hideToTray" : "minimize");
-                    _ = WatchProcessExitAndRestoreAsync(gameProc, canonical);
+                    if (latestCfg.HideToTrayOnLaunch)
+                        PostLaunchWindowActionRequested?.Invoke("hideToTray");
+                    _ = WatchProcessExitAsync(gameProc, canonical, restoreFromTray: latestCfg.HideToTrayOnLaunch);
                 }
             }
             catch (MissingServerPayloadException ex)
@@ -295,6 +299,47 @@ namespace TalosLauncher.Core.Services
             {
                 if (!detectionStarted) accountDetection?.Dispose();
                 launchLease?.Dispose();
+            }
+        }
+
+        public static async Task<bool> StopAsync(string iconName)
+        {
+            var channel = GameChannelCatalog.Get(iconName)
+                ?? throw new ArgumentException($"未知游戏渠道: {iconName}", nameof(iconName));
+            var canonical = channel.IconName;
+            var config = ConfigHelper.Load();
+            var path = config.Games.Find(entry => channel.Matches(entry?.IconName))?.RootPath;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+
+            if (!LinkedClientOperationCoordinator.TryAcquire(canonical, path, out var lease))
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.LinkedClient.Error.GroupBusy"));
+
+            try
+            {
+                using (lease)
+                {
+                    config = ConfigHelper.Load();
+                    var currentPath = config.Games.Find(entry => channel.Matches(entry?.IconName))?.RootPath;
+                    if (!SharedRootManager.PathsEqual(path, currentPath))
+                        throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Stop.TargetChanged"));
+
+                    var launchDir = GameStatusService.GetExpectedGameLaunchDirectory(canonical, path, config);
+                    var isEndfield = channel.Family == GameFamily.Endfield;
+                    using var process = GameLauncher.FindRunningGameProcess(launchDir, isEndfield);
+                    if (process == null) return false;
+                    if (!GameStatusService.IsStopTarget(config, channel, path, launchDir, process, verifySharedBase: true))
+                        throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Stop.TargetChanged"));
+
+                    return await GameLauncher.StopGameProcessAsync(launchDir, isEndfield, process).ConfigureAwait(false);
+                }
+            }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
+            {
+                throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.Stop.AccessDenied"), ex);
+            }
+            finally
+            {
+                GameStatusService.PublishPathStatuses(path);
             }
         }
 
@@ -810,19 +855,20 @@ namespace TalosLauncher.Core.Services
             }
         }
 
-        private static async Task WatchProcessExitAndRestoreAsync(Process process, string iconName)
+        private static async Task WatchProcessExitAsync(Process process, string iconName, bool restoreFromTray)
         {
             using (process)
             {
                 try
                 {
                     await process.WaitForExitAsync().ConfigureAwait(false);
-                    RestoreWindowRequested?.Invoke();
+                    if (restoreFromTray)
+                        RestoreWindowRequested?.Invoke();
                     await GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    LogHelper.LogError(ex, "WatchProcessExitAndRestore");
+                    LogHelper.LogError(ex, "WatchGameProcessExit");
                 }
             }
         }

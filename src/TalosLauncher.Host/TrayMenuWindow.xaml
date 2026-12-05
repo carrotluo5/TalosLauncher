@@ -116,7 +116,7 @@
                                    Foreground="#FFFFFFFF"
                                    VerticalAlignment="Center"/>
                         <TextBlock x:Name="VersionText"
-                                   Text="v0.2.2"
+                                   Text="v0.2.3"
                                    FontSize="10.5"
                                    Foreground="#FF9CA3AF"
                                    Margin="6,1,0,0"

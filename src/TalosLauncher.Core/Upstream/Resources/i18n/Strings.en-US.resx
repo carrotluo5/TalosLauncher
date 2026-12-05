@@ -540,6 +540,15 @@
   <data name="App.Game.ProcessNotDetected" xml:space="preserve">
     <value>The game process was not detected. Please check whether the game started successfully.</value>
   </data>
+  <data name="App.Game.Stop.TargetChanged" xml:space="preserve">
+    <value>Could not confirm the running game belongs to this channel. Select the running channel and try again.</value>
+  </data>
+  <data name="App.Game.Stop.AccessDenied" xml:space="preserve">
+    <value>Permission denied while stopping the game. Start TalosLauncher as administrator and try again.</value>
+  </data>
+  <data name="App.Game.Stop.Timeout" xml:space="preserve">
+    <value>The game did not exit in time. Try again in a moment.</value>
+  </data>
   <data name="App.Game.WaitingProcess" xml:space="preserve">
     <value>Waiting for game process...</value>
   </data>

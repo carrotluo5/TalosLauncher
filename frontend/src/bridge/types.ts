@@ -100,6 +100,7 @@ export interface GameStatusDto {
   hasPreload: boolean;
   preloadCompleted: boolean;
   isRunning: boolean;
+  canStop: boolean;
   canPause: boolean;
   localVersion: string;
   remoteVersion: string;

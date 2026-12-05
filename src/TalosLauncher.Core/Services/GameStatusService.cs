@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -39,12 +41,7 @@ namespace TalosLauncher.Core.Services
             var gameId = channel?.GameId ?? (isEndfield ? "Endfield" : "Arknights");
             var playtimeText = GamePlaytime.GetText(gameId);
 
-            bool isRunning = false;
-            if (!string.IsNullOrWhiteSpace(path))
-            {
-                var launchDir = GetExpectedGameLaunchDirectory(canonical, path, cfg);
-                isRunning = GameLauncher.IsGameRunningFromDirectory(launchDir, isEndfield);
-            }
+            var (isRunning, canStop) = GetGameProcessState(cfg, channel, path);
 
             SharedRootResolution shared = null;
             if (!string.IsNullOrWhiteSpace(path))
@@ -63,7 +60,7 @@ namespace TalosLauncher.Core.Services
                 (string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(cachedDto.InstallPath) ||
                  SharedRootManager.PathsEqual(path, cachedDto.InstallPath)))
             {
-                var updated = CloneWithLiveRuntime(cachedDto, path, isRunning, playtimeText, shared);
+                var updated = CloneWithLiveRuntime(cachedDto, path, isRunning, canStop, playtimeText, shared);
                 updated.PreloadCompleted = updated.HasPreload &&
                     IsPreloadCompletedForPath(cfg.GameStatusCache.Values, path, updated.PreloadVersion);
                 return updated;
@@ -101,6 +98,7 @@ namespace TalosLauncher.Core.Services
                 PreloadCompleted = persisted?.HasPreload == true &&
                     IsPreloadCompletedForPath(cfg.GameStatusCache.Values, path, persisted.PreloadVersion),
                 IsRunning = isRunning,
+                CanStop = canStop,
                 LocalVersion = persisted?.LocalVersion ?? entry?.LocalVersion ?? "",
                 RemoteVersion = persisted?.RemoteVersion ?? "",
                 PreloadVersion = persisted?.PreloadVersion ?? "",
@@ -133,12 +131,6 @@ namespace TalosLauncher.Core.Services
                 return Publish(emptyDto);
             }
 
-            bool isRunning = await Task.Run(() =>
-            {
-                var launchDir = GetExpectedGameLaunchDirectory(canonical, path, ConfigHelper.Load());
-                return GameLauncher.IsGameRunningFromDirectory(launchDir, isEndfield);
-            }, ct).ConfigureAwait(false);
-
             if (channel?.SupportsGameManagement != true)
             {
                 SharedRootResolution shared = null;
@@ -153,13 +145,15 @@ namespace TalosLauncher.Core.Services
                     LogHelper.LogError(ex, $"ResolveNonManagedStatus({canonical})");
                 }
 
+                var (running, stoppable) = GetGameProcessState(ConfigHelper.Load(), channel, path);
                 var exeExists = File.Exists(Path.Combine(path, isEndfield ? "Endfield.exe" : "Arknights.exe"));
                 var dto = new GameStatusDto
                 {
                     IconName = canonical,
-                    State = isRunning ? "running" : (shared?.Mode == SharedRootMode.Conflict ? "conflict" : (exeExists ? "ready" : "unknown")),
+                    State = running ? "running" : (shared?.Mode == SharedRootMode.Conflict ? "conflict" : (exeExists ? "ready" : "unknown")),
                     IsInstalled = exeExists,
-                    IsRunning = isRunning,
+                    IsRunning = running,
+                    CanStop = stoppable,
                     LocalVersion = SharedRootManager.ReadInstalledVersion(path),
                     InstallPath = path,
                     SharedRootMode = shared?.Mode.ToString() ?? "Independent",
@@ -174,7 +168,6 @@ namespace TalosLauncher.Core.Services
             if (GameRepairManager.IsRepairing(path) || GameUpdateManager.GetState(path, out var paused) != null || paused)
             {
                 var operationDto = GetCachedStatus(canonical);
-                operationDto.IsRunning = isRunning;
                 return Publish(operationDto);
             }
 
@@ -228,6 +221,7 @@ namespace TalosLauncher.Core.Services
                 }), ct).ConfigureAwait(false);
 
                 var shared = operationTarget.SharedRoot;
+                var (isRunning, canStop) = GetGameProcessState(ConfigHelper.Load(), channel, path);
                 var state = isRunning ? "running"
                     : shared?.Mode == SharedRootMode.Conflict ? "conflict"
                     : !status.IsInstalled ? "notInstalled"
@@ -243,6 +237,7 @@ namespace TalosLauncher.Core.Services
                     HasPreload = hasPreload,
                     PreloadCompleted = preloadCompleted,
                     IsRunning = isRunning,
+                    CanStop = canStop,
                     LocalVersion = status.LocalVersion ?? "",
                     RemoteVersion = status.RemoteVersion ?? "",
                     PreloadVersion = preloadVersion,
@@ -366,6 +361,44 @@ namespace TalosLauncher.Core.Services
             }
         }
 
+        private static (bool IsRunning, bool CanStop) GetGameProcessState(
+            AppConfig cfg, GameChannelDefinition channel, string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return (false, false);
+            var launchDir = GetExpectedGameLaunchDirectory(channel?.IconName, path, cfg);
+            using var process = GameLauncher.FindRunningGameProcess(
+                launchDir, channel?.Family != GameFamily.Arknights);
+            if (process == null) return (false, false);
+            try
+            {
+                return (true, channel != null && IsStopTarget(cfg, channel, path, launchDir, process));
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+            {
+                return (true, false);
+            }
+        }
+
+        internal static bool IsStopTarget(
+            AppConfig cfg, GameChannelDefinition channel, string rootPath, string launchDir,
+            Process process, bool verifySharedBase = false)
+        {
+            var tracked = GameLauncher.GetTrackedGameChannel(launchDir, channel.Family == GameFamily.Endfield, process);
+            if (tracked != null) return channel.Matches(tracked);
+
+            // A channel-specific linked runtime already has a distinct executable path.
+            if (!SharedRootManager.PathsEqual(launchDir, rootPath)) return true;
+
+            var shared = SharedRootManager.Resolve(cfg, channel.IconName, rootPath, detectBaseChannel: false, out _);
+            if (shared.Mode == SharedRootMode.Independent) return true;
+            if (shared.Mode != SharedRootMode.Shared) return false;
+
+            var baseChannel = verifySharedBase
+                ? SharedRootManager.DetectBaseChannel(channel.GameId, channel.ClientCompatibilityGroup, rootPath)
+                : shared.Base?.Channel;
+            return string.Equals(channel.Channel, baseChannel, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static async Task MonitorLoopAsync(CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
@@ -389,26 +422,10 @@ namespace TalosLauncher.Core.Services
                         if (!isSelected && !hadRunning) continue;
                         if (string.IsNullOrWhiteSpace(entry.RootPath)) continue;
 
-                        var isEndfield = (channel?.Family ?? GameFamily.Endfield) == GameFamily.Endfield;
-                        var launchDir = GetExpectedGameLaunchDirectory(canonical, entry.RootPath, cfg);
-                        var running = GameLauncher.IsGameRunningFromDirectory(launchDir, isEndfield);
-                        var playtimeText = GamePlaytime.GetText(channel?.GameId ?? (isEndfield ? "Endfield" : "Arknights"));
-
-                        if (prev == null || prev.IsRunning != running || !string.Equals(prev.PlaytimeText, playtimeText, StringComparison.Ordinal))
-                        {
-                            var next = GetCachedStatus(canonical);
-                            next.IsRunning = running;
-                            next.PlaytimeText = playtimeText;
-                            if (running)
-                            {
-                                next.State = "running";
-                            }
-                            else if (next.State == "running")
-                            {
-                                next.State = next.HasUpdate ? "hasUpdate" : (next.IsInstalled ? "ready" : "unknown");
-                            }
+                        var next = GetCachedStatus(canonical, cfg);
+                        if (prev == null || prev.IsRunning != next.IsRunning || prev.CanStop != next.CanStop ||
+                            !string.Equals(prev.PlaytimeText, next.PlaytimeText, StringComparison.Ordinal))
                             Publish(next);
-                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -426,6 +443,7 @@ namespace TalosLauncher.Core.Services
             GameStatusDto src,
             string path,
             bool isRunning,
+            bool canStop,
             string playtimeText,
             SharedRootResolution shared)
         {
@@ -438,6 +456,7 @@ namespace TalosLauncher.Core.Services
                 HasPreload = src.HasPreload,
                 PreloadCompleted = src.PreloadCompleted,
                 IsRunning = isRunning,
+                CanStop = canStop,
                 CanPause = src.CanPause,
                 LocalVersion = src.LocalVersion,
                 RemoteVersion = src.RemoteVersion,
