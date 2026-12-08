@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup Condition="$([System.String]::Copy('$(MSBuildProjectName)').StartsWith('TalosLauncher.'))">
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
     <GitHubRepository Condition="'$(GitHubRepository)' == ''">carrotluo5/TalosLauncher</GitHubRepository>
   </PropertyGroup>
 </Project>

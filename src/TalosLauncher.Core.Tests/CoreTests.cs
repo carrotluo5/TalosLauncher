@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -761,6 +762,171 @@ namespace TalosLauncher.Core.Tests
             Assert.Equal(".webp", WebsiteIconService.DetectImageExtension("RIFF\x00\x00\x00\x00WEBP"u8));
             Assert.Equal(".svg", WebsiteIconService.DetectImageExtension("  <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"u8));
             Assert.Null(WebsiteIconService.DetectImageExtension("<!doctype html><html>404</html>"u8));
+        }
+
+        [Fact]
+        public void WebViewGhostWindowPolicy_PatchesAlphaZeroChromeGhostAndRestoresOpaqueWindows()
+        {
+            const uint reportGhostExStyle = 0x08280080u; // LAYERED | TOOLWINDOW | NOACTIVATE | NOREDIRECTIONBITMAP
+
+            // 1. Exact report fingerprint -> add WS_EX_TRANSPARENT (0x082800A0) and track
+            var patch = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "Chrome_WidgetWin_1",
+                isVisible: true,
+                currentExStyle: reportGhostExStyle,
+                hasLayeredAttributes: true,
+                alpha: 0,
+                layeredFlags: WebViewGhostWindowPolicy.LwaAlpha,
+                previouslyPatchedByGuard: false);
+
+            Assert.True(patch.ShouldUpdate);
+            Assert.Equal(reportGhostExStyle | WebViewGhostWindowPolicy.WsExTransparent, patch.NewExStyle);
+            Assert.True(patch.TrackAsPatched);
+
+            // 2. Already click-through -> no redundant write
+            var alreadyTransparent = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "Chrome_WidgetWin_1",
+                isVisible: true,
+                currentExStyle: reportGhostExStyle | WebViewGhostWindowPolicy.WsExTransparent,
+                hasLayeredAttributes: true,
+                alpha: 0,
+                layeredFlags: WebViewGhostWindowPolicy.LwaAlpha,
+                previouslyPatchedByGuard: true);
+
+            Assert.False(alreadyTransparent.ShouldUpdate);
+            Assert.True(alreadyTransparent.TrackAsPatched);
+
+            // 3. Previously patched window becomes opaque (alpha > 0) -> restore click handling
+            var restore = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "Chrome_WidgetWin_1",
+                isVisible: true,
+                currentExStyle: reportGhostExStyle | WebViewGhostWindowPolicy.WsExTransparent,
+                hasLayeredAttributes: true,
+                alpha: 255,
+                layeredFlags: WebViewGhostWindowPolicy.LwaAlpha,
+                previouslyPatchedByGuard: true);
+
+            Assert.True(restore.ShouldUpdate);
+            Assert.Equal(reportGhostExStyle, restore.NewExStyle);
+            Assert.False(restore.TrackAsPatched);
+
+            // 4. Non-ghost windows remain untouched
+            var hidden = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "Chrome_WidgetWin_1", false, reportGhostExStyle, true, 0, WebViewGhostWindowPolicy.LwaAlpha, false);
+            var opaque = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "Chrome_WidgetWin_1", true, reportGhostExStyle, true, 255, WebViewGhostWindowPolicy.LwaAlpha, false);
+            var nonLayered = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "Chrome_WidgetWin_1", true, 0x08000080u, false, 0, 0, false);
+            var otherClass = WebViewGhostWindowPolicy.EvaluateExStyleUpdate(
+                "HwndWrapper[TalosLauncher;;]", true, reportGhostExStyle, true, 0, WebViewGhostWindowPolicy.LwaAlpha, false);
+
+            Assert.False(hidden.ShouldUpdate);
+            Assert.False(opaque.ShouldUpdate);
+            Assert.False(nonLayered.ShouldUpdate);
+            Assert.False(otherClass.ShouldUpdate);
+        }
+
+        [Fact]
+        public void Localizer_TotalPlaytimeLabelUsesTotalWordingInZhCnAndEnUs()
+        {
+            CoreBootstrap.Initialize("zh-CN");
+            try
+            {
+                Assert.Equal("周时长：{0:0.0} 小时", Localizer.GetRequiredString("App.Game.Dashboard.WeeklyPlaytime"));
+                Assert.Equal("总时长：{0:0.0} 小时", Localizer.GetRequiredString("App.Game.Dashboard.TotalPlaytime"));
+
+                CoreBootstrap.SetLanguage("en-US");
+                Assert.Equal("This week: {0:0.0} h", Localizer.GetRequiredString("App.Game.Dashboard.WeeklyPlaytime"));
+                Assert.Equal("Total: {0:0.0} h", Localizer.GetRequiredString("App.Game.Dashboard.TotalPlaytime"));
+            }
+            finally
+            {
+                CoreBootstrap.SetLanguage("zh-CN");
+            }
+        }
+
+        [Fact]
+        public void GamePlaytime_SaveAndLoad_MaintainsBackupAndRecoversFromCorruptPrimary()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"TalosPlaytimeTest-{Guid.NewGuid():N}");
+            var primaryPath = Path.Combine(tempDir, "playtime.json");
+            var backupPath = GamePlaytime.GetBackupPath(primaryPath);
+
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+
+                var v1 = new Dictionary<string, Dictionary<string, double>>
+                {
+                    ["Endfield"] = new() { ["2026-12-05"] = 3600.0 }
+                };
+                GamePlaytime.SaveToDisk(primaryPath, v1);
+                Assert.True(File.Exists(primaryPath));
+                Assert.False(File.Exists(backupPath));
+
+                var v2 = new Dictionary<string, Dictionary<string, double>>
+                {
+                    ["Endfield"] = new() { ["2026-12-05"] = 3600.0, ["2026-12-06"] = 7200.0 }
+                };
+                GamePlaytime.SaveToDisk(primaryPath, v2);
+                Assert.True(File.Exists(backupPath));
+                Assert.True(GamePlaytime.TryReadPlaytimeFile(backupPath, out var bakAfterV2, out _));
+                Assert.Equal(3600.0, bakAfterV2["Endfield"]["2026-12-05"]);
+                Assert.False(bakAfterV2["Endfield"].ContainsKey("2026-12-06"));
+
+                // Repeated replace when .bak already exists rotates .bak to v2 while primary becomes v3
+                var v3 = new Dictionary<string, Dictionary<string, double>>
+                {
+                    ["Endfield"] = new()
+                    {
+                        ["2026-12-05"] = 3600.0,
+                        ["2026-12-06"] = 7200.0,
+                        ["2026-12-07"] = 1800.0
+                    }
+                };
+                GamePlaytime.SaveToDisk(primaryPath, v3);
+                Assert.True(GamePlaytime.TryReadPlaytimeFile(backupPath, out var bakAfterV3, out _));
+                Assert.Equal(7200.0, bakAfterV3["Endfield"]["2026-12-06"]);
+                Assert.False(bakAfterV3["Endfield"].ContainsKey("2026-12-07"));
+                Assert.True(GamePlaytime.TryReadPlaytimeFile(primaryPath, out var priAfterV3, out _));
+                Assert.Equal(1800.0, priAfterV3["Endfield"]["2026-12-07"]);
+
+                // Simulate zero-filled power-loss corruption of primary -> recover v2 from .bak & quarantine corrupt primary
+                File.WriteAllBytes(primaryPath, new byte[64]);
+                var recovered = GamePlaytime.LoadFromDisk(primaryPath);
+                Assert.Equal(3600.0, recovered["Endfield"]["2026-12-05"]);
+                Assert.Equal(7200.0, recovered["Endfield"]["2026-12-06"]);
+                Assert.False(recovered["Endfield"].ContainsKey("2026-12-07"));
+                Assert.Single(Directory.GetFiles(tempDir, "playtime.json.corrupt-*"));
+                Assert.True(GamePlaytime.TryReadPlaytimeFile(primaryPath, out var restoredPrimary, out _));
+                Assert.Equal(7200.0, restoredPrimary["Endfield"]["2026-12-06"]);
+
+                // Saving over a corrupt primary must preserve the healthy .bak rather than overwriting it with garbage
+                File.WriteAllText(primaryPath, "{broken");
+                var v4 = new Dictionary<string, Dictionary<string, double>>
+                {
+                    ["Endfield"] = new() { ["2026-12-08"] = 900.0 }
+                };
+                GamePlaytime.SaveToDisk(primaryPath, v4);
+                Assert.True(GamePlaytime.TryReadPlaytimeFile(backupPath, out var intactBackup, out _));
+                Assert.Equal(7200.0, intactBackup["Endfield"]["2026-12-06"]);
+                Assert.False(intactBackup["Endfield"].ContainsKey("2026-12-08"));
+                Assert.True(GamePlaytime.TryReadPlaytimeFile(primaryPath, out var savedV4, out _));
+                Assert.Equal(900.0, savedV4["Endfield"]["2026-12-08"]);
+
+                // Corrupt primary without .bak returns empty dictionary and quarantines corrupt file
+                File.Delete(backupPath);
+                File.WriteAllBytes(primaryPath, new byte[32]);
+                var empty = GamePlaytime.LoadFromDisk(primaryPath);
+                Assert.Empty(empty);
+                Assert.Equal(2, Directory.GetFiles(tempDir, "playtime.json.corrupt-*").Length);
+                Assert.False(File.Exists(primaryPath));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
         }
     }
 }

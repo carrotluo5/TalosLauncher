@@ -172,6 +172,7 @@ namespace TalosLauncher.Core.Services
                     try
                     {
                         File.Copy(srcPlaytime, dstPlaytime, overwrite: true);
+                        GamePlaytime.Reload();
                         result.ImportedPlaytime = true;
                     }
                     catch (Exception ex)

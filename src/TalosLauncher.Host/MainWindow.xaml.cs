@@ -32,9 +32,11 @@ namespace TalosLauncher.Host
         private readonly bool _isElevated;
         private readonly bool _startHidden;
         private readonly BridgeDispatcher _bridge;
+        private readonly WebViewGhostWindowGuard _ghostWindowGuard;
         private WinForms.NotifyIcon _trayIcon;
         private TrayMenuWindow _trayMenu;
         private bool _forceClosing;
+        private bool _isHiddenToTray;
 
         public MainWindow(bool isElevated, bool startHidden = false)
         {
@@ -45,8 +47,21 @@ namespace TalosLauncher.Host
             ApplyIslandClip();
 
             _bridge = new BridgeDispatcher(this, isElevated);
+            _ghostWindowGuard = new WebViewGhostWindowGuard(Dispatcher);
 
             StateChanged += OnWindowStateChanged;
+            LocationChanged += (_, _) => _ghostWindowGuard.EnforceAll();
+            SizeChanged += (_, _) => _ghostWindowGuard.EnforceAll();
+            IsVisibleChanged += (_, _) =>
+            {
+                _ghostWindowGuard.EnforceAll();
+                _ghostWindowGuard.ScheduleDeferredEnforce();
+            };
+            Deactivated += (_, _) =>
+            {
+                _ghostWindowGuard.EnforceAll();
+                _ghostWindowGuard.ScheduleDeferredEnforce();
+            };
             Loaded += OnWindowLoaded;
             Closing += OnWindowClosing;
 
@@ -89,6 +104,7 @@ namespace TalosLauncher.Host
                 WebView.DefaultBackgroundColor = Color.Transparent;
 
                 var core = WebView.CoreWebView2;
+                _ghostWindowGuard.Attach(core.BrowserProcessId);
                 core.Settings.AreDefaultContextMenusEnabled = Debugger.IsAttached;
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.AreDevToolsEnabled = true;
@@ -137,6 +153,12 @@ namespace TalosLauncher.Host
                         OpenExternalUri(uri);
                 };
 
+                core.NavigationCompleted += (_, _) => Dispatcher.BeginInvoke(() =>
+                {
+                    _ghostWindowGuard.EnforceAll();
+                    _ghostWindowGuard.ScheduleDeferredEnforce();
+                });
+
                 _bridge.AttachWebView(core);
 
                 if (devUri != null)
@@ -158,6 +180,25 @@ namespace TalosLauncher.Host
                 }
 
                 LogHelper.Log("WebView2 initialized cleanly.");
+
+                if (_isHiddenToTray)
+                {
+                    if (WebView != null)
+                        WebView.Visibility = Visibility.Collapsed;
+                    _ghostWindowGuard.EnforceAll();
+                    try
+                    {
+                        await core.TrySuspendAsync();
+                    }
+                    catch
+                    {
+                    }
+                    if (_isHiddenToTray)
+                    {
+                        _ghostWindowGuard.EnforceAll();
+                        _ghostWindowGuard.ScheduleDeferredEnforce();
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -315,8 +356,13 @@ namespace TalosLauncher.Host
 
         public async void HideToTray()
         {
+            _isHiddenToTray = true;
             ApplyTrayVisibility(true);
+            if (WebView != null)
+                WebView.Visibility = Visibility.Collapsed;
             Hide();
+            _ghostWindowGuard.EnforceAll();
+            _ghostWindowGuard.ScheduleDeferredEnforce();
             try
             {
                 if (WebView?.CoreWebView2 != null)
@@ -325,10 +371,18 @@ namespace TalosLauncher.Host
             catch
             {
             }
+            if (_isHiddenToTray)
+            {
+                _ghostWindowGuard.EnforceAll();
+                _ghostWindowGuard.ScheduleDeferredEnforce();
+            }
         }
 
         public void ShowFromTray()
         {
+            _isHiddenToTray = false;
+            if (WebView != null)
+                WebView.Visibility = Visibility.Visible;
             if (!IsVisible)
                 Show();
             if (WindowState == WindowState.Minimized)
@@ -338,6 +392,8 @@ namespace TalosLauncher.Host
             Topmost = false;
             Focus();
             ApplyTrayVisibility(ConfigHelper.Load().ShowTrayIcon);
+            _ghostWindowGuard.EnforceAll();
+            _ghostWindowGuard.ScheduleDeferredEnforce();
         }
 
         public void ApplyTrayVisibility(bool show)
@@ -398,7 +454,7 @@ namespace TalosLauncher.Host
             }
 
             var isMainVisible = IsVisible && WindowState != WindowState.Minimized;
-            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.3";
+            var appVersion = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "0.2.4";
             _trayMenu.ShowNearCursor(isMainVisible, appVersion, _isElevated);
         }
 
@@ -408,6 +464,20 @@ namespace TalosLauncher.Host
             {
                 WindowState = WindowState.Normal;
                 return;
+            }
+
+            if (WindowState == WindowState.Minimized)
+            {
+                if (WebView != null)
+                    WebView.Visibility = Visibility.Collapsed;
+                _ghostWindowGuard.EnforceAll();
+                _ghostWindowGuard.ScheduleDeferredEnforce();
+            }
+            else if (WindowState == WindowState.Normal && IsVisible && !_isHiddenToTray)
+            {
+                if (WebView != null)
+                    WebView.Visibility = Visibility.Visible;
+                _ghostWindowGuard.EnforceAll();
             }
 
             RootGrid.Margin = new Thickness(0);
@@ -423,6 +493,15 @@ namespace TalosLauncher.Host
                 return;
             }
 
+            _ghostWindowGuard.Dispose();
+            GamePlaytime.Flush(stopTracking: true);
+            try
+            {
+                WebView?.Dispose();
+            }
+            catch
+            {
+            }
             _bridge.Dispose();
             if (_trayMenu != null)
             {

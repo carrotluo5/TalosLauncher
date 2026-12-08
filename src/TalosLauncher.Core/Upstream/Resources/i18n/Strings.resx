@@ -2847,7 +2847,7 @@
   <data name="App.Game.Dashboard.AccessibleName" xml:space="preserve"><value>游戏时长，展开或收起游戏数据</value></data>
   <data name="App.Game.Dashboard.Playtime" xml:space="preserve"><value>游戏时长</value></data>
   <data name="App.Game.Dashboard.WeeklyPlaytime" xml:space="preserve"><value>周时长：{0:0.0} 小时</value></data>
-  <data name="App.Game.Dashboard.TotalPlaytime" xml:space="preserve"><value>游戏时长：{0:0.0} 小时</value></data>
+  <data name="App.Game.Dashboard.TotalPlaytime" xml:space="preserve"><value>总时长：{0:0.0} 小时</value></data>
   <data name="App.Game.Dashboard.Loading" xml:space="preserve"><value>正在加载…</value></data>
   <data name="App.Game.Dashboard.LoadFailed" xml:space="preserve"><value>数据加载失败，请收起后重试</value></data>
   <data name="App.Game.Dashboard.TimeOnly" xml:space="preserve"><value>当前渠道仅支持时长统计</value></data>
