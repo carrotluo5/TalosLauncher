@@ -43,7 +43,7 @@ Do **not** apply CSS `backdrop-filter: blur(...)` to `.hg-glass` or `.hg-glass-b
 
 ### 1.5 Drag-and-Drop, Clamping & `createPortal` Containment Rules
 - **Never use HTML5 `draggable` / `onDragStart` / `onDrop`** for launcher reordering or channel management. `WebView2CompositionControl` OS graphics capture routes synthetic pointer events where HTML5 `drop` fails reliably.
-- Use **Pointer Events** (`onPointerDown` + `window` `pointermove` / `pointerup` / `pointercancel`, `5px` activation threshold, `draggable={false}`, `select-none touch-none`) as implemented in `AddGameModal.tsx` and `GameSidebar.tsx`.
+- Use **Pointer Events** (`onPointerDown` + `window` `pointermove` / `pointerup` / `pointercancel`, `5px` activation threshold, `draggable={false}`, `select-none touch-none`) as implemented in `AddGameModal.tsx` and `ManageToolsModal.tsx`.
 - **Every `position: fixed` drag ghost or context menu inside a modal or blurred/transformed ancestor MUST use `createPortal(..., document.body)`** (`react-dom`). CSS `transform` or `backdrop-filter` creates a new containing block that shifts non-portaled `fixed` children down-right by the ancestor's viewport offset.
 - **Drag preview and drop coordinates**. Channel and quick-tool drag-and-drop sorting live exclusively inside their secondary modals (`AddGameModal` and `ManageToolsModal`) rather than on the main screen (`GameSidebar` and `QuickToolRail`). Both modals clamp the drag preview inside the Main Stage Island and use the raw pointer position for drop decisions, tracking the active pointer and canceling on window blur, pointer cancellation, or lost pointer capture.
 
@@ -53,7 +53,9 @@ Do **not** apply CSS `backdrop-filter: blur(...)` to `.hg-glass` or `.hg-glass-b
 - **Cache clearing and download pause**. Cache clearing acquires the same installation lease as maintenance, validates the paths, and clears the saved preload completion state of channels sharing that installation. Channels sharing a directory receive the same pause state and can resume once cancellation finishes.
 - **Server payload onboarding and missing-payload switch guard**. Installers ship without `load/`. On clean installs (after Xel migration check) when `PayloadOnboardingDismissed` is `false` and `load/` has no online payloads, `PayloadOnboardingModal` offers selective channel downloads or local import. While shared-root channels lack `load/` assets, `TitleBar` promotes a `下载切服资源` pill (without `backdrop-filter`). Before switching servers or applying shared-root payloads, `GameLifecycleService.EnsurePayloadReadyForSwitch` throws `MissingServerPayloadException` (`ErrorCode = "MISSING_SERVER_PAYLOAD"`) instead of silently launching the wrong base client, opening `MissingPayloadModal` for one-click download/import and retry.
 - **Per-channel account selection**. The store records explicit account choices by channel. The launch button and request resolve the same enabled account with a backup. Applying an account or setting a new default clears the previous choice for that channel. With no eligible backup, the game starts using its current session.
-- **Build output & process safety**. The normal host build writes to `D:\Talos\` as `TalosLauncher.exe`. Packaging uses a separate output and leaves the deployed instance in place. Keep `src\TalosLauncher.Host\bin\` out of the workspace and leave user-owned `XelLauncher` and `Hypergryph Launcher` processes running.
+- **Stop-game targeting & keep-open launch**. `AppConfig.CloseAfterLaunch` defaults to `false` so the launcher remains open after starting the game and can invoke `GameLifecycleService.StopAsync`. `GameStatusService.GetCachedStatus` / `RefreshStatusAsync` computes `canStop` via `GameStatusService.IsStopTarget` so only the channel owning the running game process offers Stop, while shared-root peers stay visible as running with stop disabled.
+- **Crash-safe playtime persistence (`GamePlaytime.cs`)**. Tracking writes UTF-8 (no BOM) temp files with `FileOptions.WriteThrough` and `Flush(flushToDisk: true)` before atomic `File.Replace` rotation into `playtime.json.bak` (rotating only when the outgoing primary parses cleanly). Corrupt primaries are quarantined as `playtime.json.corrupt-*` and recovered automatically from `.bak`. Saves are throttled to `30` seconds during active play, with immediate flush on game exit, midnight crossing, `MainWindow.OnWindowClosing` (`GamePlaytime.Flush(stopTracking: true)`), and `AppDomain.CurrentDomain.ProcessExit`; Xel migration calls `GamePlaytime.Reload()` after copying `playtime.json`. `App.Game.Dashboard.TotalPlaytime` renders as `总时长：{0:0.0} 小时` (`Total: {0:0.0} h` in English).
+- **Build output & process safety**. The normal host build writes to `D:\Talos\` as `TalosLauncher.exe`. Keep `src\TalosLauncher.Host\bin\` out of the workspace, keep unit tests isolated to temp directories (never mutating live `%LocalAppData%\TalosLauncher` files or formal user install directories), and never terminate user-owned `TalosLauncher`, `XelLauncher`, or `Hypergryph Launcher` processes (pass `-p:TalosPackagingOutputPath=<tempDir>` to verify builds cleanly if `D:\Talos\TalosLauncher.exe` is currently running).
 
 ---
 
@@ -64,9 +66,13 @@ TalosLauncher.sln                      # .NET 10 x64 solution
 Directory.Build.props                  # Product version and GitHub repository metadata
 AGENTS.md                              # Concise agent guardrails & quick commands
 README.md                              # Player-facing download, features and usage
-docs/DEVELOPMENT.md                    # Maintainer and agent reference (this file)
+docs/
+  DEVELOPMENT.md                       # Maintainer and agent reference (this file)
+  images/                              # Compressed WebP showcase screenshots referenced by README
 .github/workflows/windows-release.yml # Windows build, tests and tagged releases
-installer/TalosLauncher.iss            # Per-user Windows installer
+installer/
+  TalosLauncher.iss                    # Per-user Windows installer
+  Languages/                           # ChineseSimplified.isl + Inno-Setup-LICENSE.txt
 scripts/
   bootstrap-third-party.ps1            # Clones pinned Hi3Helper.Plugin.Hypergryph + applies/verifies patch
   build-deploy.ps1                     # Verifies patch -> builds UI -> D:\Talos\TalosLauncher.exe -> xUnit
@@ -80,14 +86,17 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
     bridge/client.ts & types.ts        # WebView2 RPC client + standalone browser preview fallback
     store/useLauncherStore.ts          # Zustand state & bridge event wiring
     theme/gameThemes.ts                # Per-game CSS variable tokens
+    utils/format.ts                    # Size, speed & percentage formatting helpers
     components/
       GameSidebar.tsx                  # Left 94px Island, 60px icon tiles & Main-Stage context menu (no main-screen drag)
       TitleBar.tsx                     # 36px top bar pills/buttons (channel, account/data, payloads, settings, min, close)
       QuickToolRail.tsx                # Translucent blurred right-side quick action island (+ ManageToolsModal trigger above divider)
       NoticePanel.tsx                  # Split notice carousel (sliding animation) + tab panel (no scrollbar)
-      LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair pill + speed badge
-      GameDataPanel.tsx                # Compact 36px playtime pill and Skland role metrics
+      GameInfoHud.tsx                  # Bottom-left channel badge & title overlay
+      LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair / Stop pill, speed badge & account switcher
+      GameDataPanel.tsx                # Compact 36px weekly/total playtime pill and Skland role metrics
       AppUpdatePanel.tsx               # Stable release check and app update controls
+      ToastStack.tsx                   # Stacked bottom notification toasts
       HeroBackdrop.tsx                 # Official key art / custom video stage background
       TalosPlanetIcon.tsx              # Vector Talos-II emblem
       modals/
@@ -103,25 +112,31 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
         MissingPayloadModal.tsx        # Shared-root missing payload interception & retry
 src/
   TalosLauncher.Host/                  # WPF .NET 10 host (Target: net10.0-windows10.0.17763.0, x64)
+    app.manifest                       # PerMonitorV2 DPI awareness & Windows 10 compatibility
     Program.cs                         # Entry point, config dir isolation, CLI auto-sign & elevation flags
     MainWindow.xaml(.cs)               # Transparent WPF glass shell + OuterGlassDimmer + ApplyIslandClip + SetOverlayMode
+    WebViewGhostWindowGuard.cs         # WinEvent hook making WebView2 158 alpha=0 Chrome_WidgetWin_1 click-through
     TrayMenuWindow.xaml(.cs)           # Native dark WPF tray context flyout (DPI-aware & Alt-Tab hidden)
     AutoSignRunner.cs                  # Headless CLI sign runner
     Assets/talos.ico                   # App & tray icon
-    Bridge/BridgeDispatcher.cs         # JSON-RPC request router & push event dispatcher
+    Bridge/BridgeDispatcher.cs         # JSON-RPC request router & push event dispatcher (+ RpcMessage.cs)
   TalosLauncher.Core/                  # C# business facade & upstream adapter layer
     Services/                          # AccountService, CoreBootstrap, DashboardService, GameCatalogService,
                                        # GameLifecycleService, GameMediaService, GameStatusService,
                                        # LauncherPaths, ServerPayloadService, SettingsService, SignService,
                                        # TalosUiPreferences, ToolCatalogService, WebsiteIconService,
-                                       # XelMigrationService, AppUpdateService / package / worker
+                                       # WebViewGhostWindowPolicy, XelMigrationService,
+                                       # AppUpdateMaintenance, AppUpdateManifest, AppUpdatePackage,
+                                       # AppUpdateService, AppUpdateWorker
     Models/CoreDtos.cs                 # Serialized DTO contracts shared over RPC
     Shims/                             # AntdUiLocalizationShim, HypergryphPluginCompatShim, ImageSharpCompatShim (MIT SkiaSharp)
     Upstream/                          # Synced Xel-Launcher Helpers, Models, Resources
-  TalosLauncher.Core.Tests/            # xUnit coverage for GC, cache, the image shim and app updates
+  TalosLauncher.Core.Tests/            # CoreTests.cs & AppUpdateTests.cs (47 xUnit tests: isolation, localization,
+                                       # playtime persistence/recovery, ghost-window policy, website icon probing,
+                                       # tools, stop targeting, payload guards, cache clearing, shims, GC, updates)
 third_party/
-  Hi3Helper.Plugin.Hypergryph/         # Arknights/Endfield game management plugins + 7z.dll
-  Xel-Launcher-ref/                    # Read-only upstream source reference
+  Hi3Helper.Plugin.Hypergryph/         # Arknights/Endfield game management plugins + 7z.dll (cloned by bootstrap script)
+  Xel-Launcher-ref/                    # Optional read-only upstream source reference (gitignored, not required to build)
 ```
 
 ---
@@ -139,7 +154,7 @@ third_party/
 ### Verified RPC Methods (`frontend -> host`)
 - **App / Window / Dialog**: `app.getBootState`, `app.openExternal`, `window.startDrag`, `window.minimize`, `window.toggleMaximize`, `window.close`, `window.getState`, `window.setOverlayMode`, `window.relaunchAsAdmin`, `dialog.pickFolder`, `dialog.pickVideoFile`, `dialog.pickImageFile`
 - **App updates**. `app.checkUpdate` checks GitHub Releases, `app.prepareUpdate` downloads and checks the package, and `app.installUpdate` starts installation of the prepared package.
-- **Games, Tools & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `tools.getState`, `tools.probeWebsite`, `tools.importIcon`, `tools.addBuiltIn`, `tools.addCustom`, `tools.remove`, `tools.reorder`, `tools.refreshCustomIcon`, `tools.reset`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
+- **Games, Tools & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.stop`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `tools.getState`, `tools.probeWebsite`, `tools.importIcon`, `tools.addBuiltIn`, `tools.addCustom`, `tools.remove`, `tools.reorder`, `tools.refreshCustomIcon`, `tools.reset`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
 - **Accounts**: `accounts.getState`, `accounts.add`, `accounts.backup`, `accounts.switch`, `accounts.setDefault`, `accounts.setEnabled`, `accounts.rename`, `accounts.delete`, `accounts.reorder`
 - **Payloads / Migration / Settings / Logs**: `payloads.list`, `payloads.setAutoUpdate`, `payloads.update`, `payloads.cancel`, `payloads.importFromDir`, `migration.detect`, `migration.dismiss`, `migration.import`, `settings.get`, `settings.update`, `settings.openDir`, `logs.get`
 - **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
@@ -160,11 +175,15 @@ third_party/
 | `--elevate` | CLI arg | Prompts UAC elevation on startup |
 | `--tray`, `t` | CLI args | Starts the desktop launcher hidden in the tray |
 | `--talos-apply-update` | Internal CLI arg | Runs the staged app update worker |
+| `--endfield-launch-worker` | Internal CLI arg | Fast decoy-parent launch worker before WPF/WebView2 initialization |
 | `TALOS_NO_ELEVATE=1` | Env var | Skips automatic UAC elevation check (required for automated smoke tests) |
 | `TALOS_DEV_URL` | Env var | Loads Vite dev server instead of `https://app.talos.local/index.html` |
+| `TALOS_UPDATE_PACKAGE_TEST_PATH` | Env var | Path to a built update ZIP verified by `AppUpdateTests.ValidatesBuiltReleaseArchive` |
 | `XELLAUNCHER_CONFIG_DIR` | Env var | Locked to `%LocalAppData%\TalosLauncher` by `LauncherPaths` & `Program.Main` |
-| App configuration | Path | `%LocalAppData%\TalosLauncher\config.json` |
-| Runtime logs | Path | `<ExeDir>\logs\app.log` (`D:\Talos\logs\app.log` when deployed) |
+| App configuration | Path | `%LocalAppData%\TalosLauncher\config.json` (plus `.bak` backup) |
+| Playtime statistics | Path | `%LocalAppData%\TalosLauncher\playtime.json` (plus `.bak` backup and `.corrupt-*` quarantine) |
+| Cached assets & WebView2 | Paths | `%LocalAppData%\TalosLauncher\{GameCovers,CustomMedia,CustomToolIcons,WebView2}` |
+| Runtime logs | Paths | `<ExeDir>\logs\app.log` and `<ExeDir>\logs\update.log` (`D:\Talos\logs\` when test-deployed) |
 | UI preferences | Path | `%LocalAppData%\TalosLauncher\talos-ui.json` |
 | Channel payloads | Path | `<ExeDir>\load\`, including local Steam payloads in `load\EndSteam` |
 | Application update stage | Path | `<ExeDir>\.talos-update-<id>\`, which contains the verified package, worker and rollback files |
@@ -203,6 +222,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-deploy.ps1
 4. `dotnet build TalosLauncher.sln -c Release -p:Platform=x64` -> writes deployed binary directly to `D:\Talos\TalosLauncher.exe` and runs `CleanStaleTalosAssets` target.
 5. `dotnet test src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'` must pass all Core tests.
 
+### Isolated Verification Build (When `D:\Talos` Is Running)
+If the user already has `D:\Talos\TalosLauncher.exe` running, build into a temporary output directory so `D:\Talos` DLLs stay untouched:
+
+```powershell
+$outDir = Join-Path $env:TEMP 'talos-verify'
+if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+dotnet build TalosLauncher.sln -c Release -p:Platform=x64 "-p:TalosPackagingOutputPath=$outDir"
+dotnet test src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'
+if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+```
+
+### Relocating or Re-Cloning the Local Workspace
+No tracked source files or build scripts hardcode the repository path (`scripts/*.ps1` resolve `$root` relative to `$PSScriptRoot`). Runtime user state (`%LocalAppData%\TalosLauncher\`), test deploy output (`D:\Talos\`), and installed app directories remain completely independent of the repo directory.
+
+- **Recommended (clean clone at the new path)**: clone from `origin`, run `.\scripts\bootstrap-third-party.ps1`, run `npm.cmd ci` in `frontend`, then run `.\scripts\build-deploy.ps1`.
+- **Moving an existing working directory in-place**: delete cached `obj/`, `bin/`, and `out/` folders (both at repo root / `src/*` and inside `third_party/`) before rebuilding so NuGet and MSBuild regenerate `project.assets.json` with the new folder path.
+
 ### Host Smoke Launch Check
 ```powershell
 $env:TALOS_NO_ELEVATE = '1'
@@ -221,22 +257,24 @@ npm.cmd run dev -- --host 127.0.0.1 --port 5173
 Key UI test hooks exposed in React (`frontend/src`):
 - `[data-testid="outer-glass-shell"]`: preview bezel container (`28px` radius, colorless transparent glass)
 - `[data-testid="sidebar-planet-icon"]`: `48×48` Talos-II emblem in Left Island
-- `[data-testid="sidebar-manage-games"]`: opens `AddGameModal`
-- `[data-testid="playtime-pill"]`: top-right `36px` uniform playtime pill
+- `[data-testid="sidebar-manage-games"]`, `[data-testid="sidebar-context-menu"]`: opens `AddGameModal` / right-click channel context menu
+- `[data-testid="playtime-pill"]`, `[data-testid="game-data-dropdown"]`: top-right `36px` uniform playtime pill and Role/Sanity dropdown
 - `[data-testid="addgame-left-dock"]`, `[data-testid="dock-item-<iconName>"]`, `[data-testid="channel-card-<iconName>"]`
 - `[data-testid="addgame-drag-ghost"]`, `[data-testid="tools-drag-ghost"]` (portaled to `document.body`, visually clamped to Main Stage Island bounds)
-- `[data-testid="quick-tool-manage-btn"]`, `[data-testid="tools-left-dock"]`, `[data-testid="tool-dock-item-<id>"]`, `[data-testid="built-in-tool-card-<id>"]`, `[data-testid="custom-tool-url-input"]`, `[data-testid="add-custom-tool-btn"]`
+- `[data-testid="quick-tool-rail"]`, `[data-testid="quick-tool-item-<id>"]`, `[data-testid="quick-tool-manage-btn"]`, `[data-testid="tools-left-dock"]`, `[data-testid="tool-dock-item-<id>"]`, `[data-testid="tools-reset-btn"]`
+- `[data-testid="built-in-tool-card-<id>"]`, `[data-testid="custom-tool-card-<id>"]`, `[data-testid="custom-tool-url-input"]`, `[data-testid="probe-tool-icon-btn"]`, `[data-testid="custom-tool-name-input"]`, `[data-testid="probe-status-note"]`, `[data-testid="add-custom-tool-btn"]`
 - `[data-testid="account-switcher-btn"]`, `[data-testid="account-option-<id>"]` (per-channel `selectedAccountIds`)
-- `[data-testid="payload-prompt-pill"]`, `[data-testid="payload-onboarding-download"]`, `[data-testid="payload-onboarding-dismiss"]`, `[data-testid="missing-payload-download-launch"]`
-- `[data-testid="modal-backdrop"]`, `[data-testid="modal-close-button"]`
+- `[data-testid="payload-prompt-pill"]`, `[data-testid="payload-manager-btn"]`, `[data-testid="payload-onboarding-item-<iconName>"]`, `[data-testid="payload-onboarding-download"]`, `[data-testid="payload-onboarding-import"]`, `[data-testid="payload-onboarding-dismiss"]`
+- `[data-testid="missing-payload-open-manager"]`, `[data-testid="missing-payload-download-launch"]`, `[data-testid="missing-payload-import"]`
+- `[data-testid="modal-backdrop"]`, `[data-testid="modal-close-button"]`, `[data-testid="toast-item"]`
 
 ## 6. GitHub Releases and app updates
 
-Pushes and pull requests targeting `master` or `main` build and test the Windows x64 app on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. To publish a stable release, change `Version` in `Directory.Build.props`, commit the change, and push the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes before creating the tag.
+Pushes and pull requests targeting `master` or `main` build and test the Windows x64 app on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. To publish a stable release, update the version consistently across all 5 files (`Directory.Build.props`, `frontend/package.json`, both `version` fields in `frontend/package-lock.json`, fallback `appVersion` in `src/TalosLauncher.Host/MainWindow.xaml.cs`, and `VersionText` in `src/TalosLauncher.Host/TrayMenuWindow.xaml`), verify `build-deploy.ps1`, commit, and push the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes in a UTF-8 (no BOM) file and pass `-F` to `git tag` so Windows PowerShell does not mangle Chinese characters:
 
 ```powershell
-git tag -a v0.2.0 -F path\to\release-notes.md
-git push origin v0.2.0
+git tag -a vX.Y.Z -F path\to\release-notes.md
+git push origin vX.Y.Z
 ```
 
 The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from `D:\Talos`. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. The Inno Setup 6 installer uses the Simplified Chinese message file tracked in the installer directory. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
