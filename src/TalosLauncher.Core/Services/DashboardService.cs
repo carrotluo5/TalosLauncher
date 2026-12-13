@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TalosLauncher.Core.Models;
 using XelLauncher.Helpers;
+using XelLauncher.Models;
 
 namespace TalosLauncher.Core.Services
 {
@@ -34,11 +35,13 @@ namespace TalosLauncher.Core.Services
             _lastTokenKey = "";
         }
 
-        public static GameDashboardDto GetCachedDashboard(string iconName)
+        public static GameDashboardDto GetCachedDashboard(string iconName) =>
+            GetCachedDashboard(iconName, ConfigHelper.Load());
+
+        internal static GameDashboardDto GetCachedDashboard(string iconName, AppConfig cfg)
         {
             var channel = GameChannelCatalog.Get(iconName);
             var canonical = channel?.IconName ?? iconName;
-            var cfg = ConfigHelper.Load();
             var supportsData = channel?.Channel is "Official" or "Bilibili";
             var gameId = channel?.GameId ?? (GameChannelCatalog.IsFamily(canonical, GameFamily.Endfield) ? "Endfield" : "Arknights");
             var (weekly, total, summary) = ReadPlaytime(gameId);

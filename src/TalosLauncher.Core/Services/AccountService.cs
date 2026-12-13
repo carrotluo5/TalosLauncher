@@ -11,9 +11,10 @@ namespace TalosLauncher.Core.Services
 {
     public static class AccountService
     {
-        public static AccountStateDto GetState(string iconName)
+        public static AccountStateDto GetState(string iconName) => GetState(iconName, ConfigHelper.Load());
+
+        internal static AccountStateDto GetState(string iconName, AppConfig cfg)
         {
-            var cfg = ConfigHelper.Load();
             var supported = Account.Supports(iconName);
             var entry = cfg.Games.Find(g => string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
             var enabled = entry?.AccountSwitchEnabled ?? false;

@@ -25,11 +25,15 @@ namespace TalosLauncher.Host.Bridge
         private readonly MainWindow _window;
         private readonly bool _isElevated;
         private readonly AppUpdateService _appUpdates;
-        private string _selectedIconName = "";
+        // Preserve arrival order for preference changes (especially rapid channel switches)
+        // while keeping disk access off the dispatcher. Schedule only synchronous work here.
+        private readonly TaskFactory _preferenceFiles = new(new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler);
+        private volatile string _selectedIconName = "";
         private int _startupAutoSignStarted;
         private int _startupMaintenanceStarted;
         private int _installingAppUpdate;
-        private bool _disposed;
+        private CoreWebView2 _webView;
+        private volatile bool _disposed;
 
         public BridgeDispatcher(MainWindow window, bool isElevated)
         {
@@ -39,7 +43,6 @@ namespace TalosLauncher.Host.Bridge
             var repository = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .FirstOrDefault(attribute => attribute.Key == "GitHubRepository")?.Value;
             _appUpdates = new AppUpdateService(repository, assembly.GetName().Version.ToString(3));
-            _selectedIconName = TalosUiPreferences.Load().SelectedIconName ?? "";
 
             GameStatusService.StatusChanged += OnGameStatusChanged;
             GameMediaService.MediaUpdated += OnMediaUpdated;
@@ -56,6 +59,9 @@ namespace TalosLauncher.Host.Bridge
 
         public void AttachWebView(CoreWebView2 webView)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_webView != null) _webView.WebMessageReceived -= OnWebMessageReceived;
+            _webView = webView;
             webView.WebMessageReceived += OnWebMessageReceived;
         }
 
@@ -80,6 +86,7 @@ namespace TalosLauncher.Host.Bridge
 
         private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
         {
+            if (_disposed) return;
             string raw;
             try
             {
@@ -170,20 +177,12 @@ namespace TalosLauncher.Host.Bridge
             {
                 case "app.getBootState":
                 {
-                    var settings = SettingsService.GetSettings(_isElevated);
-                    var games = GameCatalogService.ListConfiguredGames();
-                    var channels = GameCatalogService.ListAvailableChannels();
-                    var migration = XelMigrationService.DetectLegacyInstallation();
-                    var payloads = ServerPayloadService.ListProfiles();
-                    var shouldPromptPayloadOnboarding = ServerPayloadService.ShouldPromptOnboarding(
-                        payloads,
-                        settings.PayloadOnboardingDismissed,
-                        migration.ShouldPromptImport);
-                    var selected = !string.IsNullOrWhiteSpace(settings.SelectedIconName) &&
-                                   games.Any(g => string.Equals(g.IconName, settings.SelectedIconName, StringComparison.OrdinalIgnoreCase))
-                        ? settings.SelectedIconName
-                        : games.FirstOrDefault()?.IconName ?? "";
-                    _selectedIconName = selected;
+                    var boot = await _preferenceFiles.StartNew(() =>
+                    {
+                        var snapshot = LauncherBootState.Load(_isElevated);
+                        _selectedIconName = snapshot.SelectedIconName;
+                        return snapshot;
+                    }).ConfigureAwait(false);
 
                     if (Interlocked.Exchange(ref _startupAutoSignStarted, 1) == 0)
                     {
@@ -203,14 +202,19 @@ namespace TalosLauncher.Host.Bridge
 
                     return new
                     {
-                        settings,
-                        games,
-                        channels,
-                        migration,
-                        payloads,
-                        shouldPromptPayloadOnboarding,
-                        selectedIconName = selected,
-                        windowState = _window.GetWindowStateDto()
+                        boot.Settings,
+                        boot.Games,
+                        boot.Channels,
+                        boot.Migration,
+                        boot.Payloads,
+                        boot.ShouldPromptPayloadOnboarding,
+                        boot.SelectedIconName,
+                        boot.SelectedGameData,
+                        windowState = await _window.Dispatcher.InvokeAsync(() =>
+                        {
+                            _window.SetLowResourceMode(boot.Settings.LowResourceMode);
+                            return _window.GetWindowStateDto();
+                        })
                     };
                 }
 
@@ -281,7 +285,8 @@ namespace TalosLauncher.Host.Bridge
                 case "window.setOverlayMode":
                 {
                     var active = GetBool(args, "active") ?? false;
-                    await _window.Dispatcher.InvokeAsync(() => _window.SetOverlayMode(active));
+                    if (_window.Dispatcher.CheckAccess()) _window.SetOverlayMode(active);
+                    else await _window.Dispatcher.InvokeAsync(() => _window.SetOverlayMode(active));
                     return true;
                 }
 
@@ -309,57 +314,69 @@ namespace TalosLauncher.Host.Bridge
                 }
 
                 case "games.list":
-                    return GameCatalogService.ListConfiguredGames();
+                    return await Task.Run(GameCatalogService.ListConfiguredGames).ConfigureAwait(false);
 
                 case "games.listChannels":
-                    return GameCatalogService.ListAvailableChannels();
+                    return await Task.Run(GameCatalogService.ListAvailableChannels).ConfigureAwait(false);
 
                 case "games.select":
                 {
                     var iconName = RequireString(args, "iconName");
-                    _selectedIconName = iconName;
-                    TalosUiPreferences.Update(p => p.SelectedIconName = iconName);
+                    await _preferenceFiles.StartNew(() =>
+                    {
+                        _selectedIconName = iconName;
+                        TalosUiPreferences.Update(p => p.SelectedIconName = iconName);
+                    }).ConfigureAwait(false);
                     return iconName;
                 }
 
                 case "games.add":
                 {
                     var iconName = RequireString(args, "iconName");
-                    var added = GameCatalogService.AddGame(iconName);
-                    _selectedIconName = added.IconName;
-                    return added;
+                    return await _preferenceFiles.StartNew(() =>
+                    {
+                        var added = GameCatalogService.AddGame(iconName);
+                        _selectedIconName = added.IconName;
+                        return added;
+                    }).ConfigureAwait(false);
                 }
 
                 case "games.remove":
                 {
                     var iconName = RequireString(args, "iconName");
-                    GameCatalogService.RemoveGame(iconName);
-                    return GameCatalogService.ListConfiguredGames();
+                    return await _preferenceFiles.StartNew(() =>
+                    {
+                        GameCatalogService.RemoveGame(iconName);
+                        return GameCatalogService.ListConfiguredGames();
+                    }).ConfigureAwait(false);
                 }
 
                 case "games.reorder":
                 {
                     var iconNames = GetStringList(args, "iconNames");
-                    GameCatalogService.ReorderGames(iconNames);
-                    return GameCatalogService.ListConfiguredGames();
+                    return await _preferenceFiles.StartNew(() =>
+                    {
+                        GameCatalogService.ReorderGames(iconNames);
+                        return GameCatalogService.ListConfiguredGames();
+                    }).ConfigureAwait(false);
                 }
 
                 case "games.getStatus":
-                    return GameStatusService.GetCachedStatus(RequireString(args, "iconName"));
+                    return await Task.Run(() => GameStatusService.GetCachedStatus(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "games.refreshStatus":
-                    return await GameStatusService.RefreshStatusAsync(RequireString(args, "iconName")).ConfigureAwait(false);
+                    return await Task.Run(() => GameStatusService.RefreshStatusAsync(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "games.updateSettings":
                 {
                     var iconName = RequireString(args, "iconName");
-                    return GameCatalogService.UpdateGameSettings(
+                    return await _preferenceFiles.StartNew(() => GameCatalogService.UpdateGameSettings(
                         iconName,
                         GetString(args, "rootPath"),
                         GetBool(args, "accountSwitchEnabled"),
                         GetBool(args, "customLaunchArgsEnabled"),
                         GetString(args, "customLaunchArgs"),
-                        GetBool(args, "independentChannelClient"));
+                        GetBool(args, "independentChannelClient"))).ConfigureAwait(false);
                 }
 
                 case "games.launch":
@@ -381,11 +398,17 @@ namespace TalosLauncher.Host.Bridge
                 case "games.startUpdate":
                 {
                     var iconName = RequireString(args, "iconName");
+                    var cancelled = false;
                     await GameLifecycleService.StartInstallOrUpdateAsync(
                         iconName,
-                        title => _window.Dispatcher.InvokeAsync(() => _window.PickFolder(title, null)).Task)
+                        title => _window.Dispatcher.InvokeAsync(() =>
+                        {
+                            var directory = _window.PickFolder(title, null);
+                            cancelled = string.IsNullOrWhiteSpace(directory);
+                            return directory;
+                        }).Task)
                         .ConfigureAwait(false);
-                    return true;
+                    return !cancelled;
                 }
 
                 case "games.pauseUpdate":
@@ -400,26 +423,28 @@ namespace TalosLauncher.Host.Bridge
                     return true;
 
                 case "games.clearCache":
-                    return GameLifecycleService.ClearDownloadCache(RequireString(args, "iconName"));
+                    return await Task.Run(() => GameLifecycleService.ClearDownloadCache(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "tools.getState":
-                    return ToolCatalogService.GetState(RequireString(args, "iconName"));
+                    return await Task.Run(() => ToolCatalogService.GetState(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "tools.probeWebsite":
                     return await WebsiteIconService.ProbeWebsiteAsync(RequireString(args, "url")).ConfigureAwait(false);
 
                 case "tools.importIcon":
-                    return WebsiteIconService.ImportLocalIcon(RequireString(args, "filePath"));
+                    return await Task.Run(() => WebsiteIconService.ImportLocalIcon(RequireString(args, "filePath"))).ConfigureAwait(false);
 
                 case "tools.addBuiltIn":
-                    return new
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var toolId = RequireString(args, "toolId");
+                    var insertIndex = GetInt(args, "insertIndex");
+                    return await _preferenceFiles.StartNew(() => new
                     {
-                        state = ToolCatalogService.AddBuiltInTool(
-                            RequireString(args, "iconName"),
-                            RequireString(args, "toolId"),
-                            GetInt(args, "insertIndex")),
+                        state = ToolCatalogService.AddBuiltInTool(iconName, toolId, insertIndex),
                         games = GameCatalogService.ListConfiguredGames()
-                    };
+                    }).ConfigureAwait(false);
+                }
 
                 case "tools.addCustom":
                     return new
@@ -435,22 +460,26 @@ namespace TalosLauncher.Host.Bridge
                     };
 
                 case "tools.remove":
-                    return new
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var toolId = RequireString(args, "toolId");
+                    return await _preferenceFiles.StartNew(() => new
                     {
-                        state = ToolCatalogService.RemoveTool(
-                            RequireString(args, "iconName"),
-                            RequireString(args, "toolId")),
+                        state = ToolCatalogService.RemoveTool(iconName, toolId),
                         games = GameCatalogService.ListConfiguredGames()
-                    };
+                    }).ConfigureAwait(false);
+                }
 
                 case "tools.reorder":
-                    return new
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var toolIds = GetStringList(args, "toolIds");
+                    return await _preferenceFiles.StartNew(() => new
                     {
-                        state = ToolCatalogService.ReorderTools(
-                            RequireString(args, "iconName"),
-                            GetStringList(args, "toolIds")),
+                        state = ToolCatalogService.ReorderTools(iconName, toolIds),
                         games = GameCatalogService.ListConfiguredGames()
-                    };
+                    }).ConfigureAwait(false);
+                }
 
                 case "tools.refreshCustomIcon":
                     return new
@@ -462,35 +491,45 @@ namespace TalosLauncher.Host.Bridge
                     };
 
                 case "tools.reset":
-                    return new
+                {
+                    var iconName = RequireString(args, "iconName");
+                    return await _preferenceFiles.StartNew(() => new
                     {
-                        state = ToolCatalogService.ResetTools(RequireString(args, "iconName")),
+                        state = ToolCatalogService.ResetTools(iconName),
                         games = GameCatalogService.ListConfiguredGames()
-                    };
+                    }).ConfigureAwait(false);
+                }
 
                 case "media.getCached":
-                    return GameMediaService.GetCachedMedia(RequireString(args, "iconName"));
+                    return await Task.Run(() => GameMediaService.GetCachedMedia(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "media.refresh":
                 {
                     var iconName = RequireString(args, "iconName");
                     var force = GetBool(args, "force") ?? false;
-                    return await GameMediaService.RefreshMediaAsync(iconName, force).ConfigureAwait(false);
+                    return await Task.Run(() => GameMediaService.RefreshMediaAsync(iconName, force)).ConfigureAwait(false);
                 }
 
                 case "media.setCustomVideo":
                 {
                     var iconName = RequireString(args, "iconName");
                     var filePath = GetString(args, "filePath") ?? "";
-                    SettingsService.SetCustomVideoBackground(iconName, filePath);
-                    return GameMediaService.GetCachedMedia(iconName);
+                    return await _preferenceFiles.StartNew(() =>
+                    {
+                        SettingsService.SetCustomVideoBackground(iconName, filePath);
+                        return GameMediaService.GetCachedMedia(iconName);
+                    }).ConfigureAwait(false);
                 }
 
                 case "accounts.getState":
-                    return AccountService.GetState(RequireString(args, "iconName"));
+                    return await Task.Run(() => AccountService.GetState(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "accounts.add":
-                    return AccountService.AddAccount(RequireString(args, "iconName"), RequireString(args, "remark"));
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var remark = RequireString(args, "remark");
+                    return await _preferenceFiles.StartNew(() => AccountService.AddAccount(iconName, remark)).ConfigureAwait(false);
+                }
 
                 case "accounts.backup":
                     return await AccountService.BackupCurrentAccountAsync(
@@ -503,39 +542,52 @@ namespace TalosLauncher.Host.Bridge
                         RequireString(args, "accountId")).ConfigureAwait(false);
 
                 case "accounts.setDefault":
-                    return AccountService.SetDefaultAccount(
-                        RequireString(args, "iconName"),
-                        RequireString(args, "accountId"));
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var accountId = RequireString(args, "accountId");
+                    return await _preferenceFiles.StartNew(() => AccountService.SetDefaultAccount(iconName, accountId)).ConfigureAwait(false);
+                }
 
                 case "accounts.setEnabled":
-                    return AccountService.SetAccountEnabled(
-                        RequireString(args, "iconName"),
-                        RequireString(args, "accountId"),
-                        GetBool(args, "enabled") ?? true);
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var accountId = RequireString(args, "accountId");
+                    var enabled = GetBool(args, "enabled") ?? true;
+                    return await _preferenceFiles.StartNew(() => AccountService.SetAccountEnabled(iconName, accountId, enabled)).ConfigureAwait(false);
+                }
 
                 case "accounts.rename":
-                    return AccountService.RenameAccount(
-                        RequireString(args, "iconName"),
-                        RequireString(args, "accountId"),
-                        RequireString(args, "remark"));
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var accountId = RequireString(args, "accountId");
+                    var remark = RequireString(args, "remark");
+                    return await _preferenceFiles.StartNew(() => AccountService.RenameAccount(iconName, accountId, remark)).ConfigureAwait(false);
+                }
 
                 case "accounts.delete":
-                    return AccountService.DeleteAccount(
-                        RequireString(args, "iconName"),
-                        RequireString(args, "accountId"));
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var accountId = RequireString(args, "accountId");
+                    return await _preferenceFiles.StartNew(() => AccountService.DeleteAccount(iconName, accountId)).ConfigureAwait(false);
+                }
 
                 case "accounts.reorder":
-                    return AccountService.ReorderAccounts(
-                        RequireString(args, "iconName"),
-                        GetStringList(args, "orderedIds"));
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var orderedIds = GetStringList(args, "orderedIds");
+                    return await _preferenceFiles.StartNew(() => AccountService.ReorderAccounts(iconName, orderedIds)).ConfigureAwait(false);
+                }
 
                 case "payloads.list":
-                    return ServerPayloadService.ListProfiles();
+                    return await Task.Run(ServerPayloadService.ListProfiles).ConfigureAwait(false);
+
+                case "payloads.checkIntegrity":
+                    return await PayloadIntegrityService.CheckAsync(RequireString(args, "iconName")).ConfigureAwait(false);
 
                 case "payloads.setAutoUpdate":
-                    return ServerPayloadService.SetAutoUpdate(
+                    return await _preferenceFiles.StartNew(() => ServerPayloadService.SetAutoUpdate(
                         RequireString(args, "iconName"),
-                        GetBool(args, "enabled") ?? false);
+                        GetBool(args, "enabled") ?? false)).ConfigureAwait(false);
 
                 case "payloads.update":
                     return await ServerPayloadService.UpdateProfilesAsync(
@@ -549,15 +601,19 @@ namespace TalosLauncher.Host.Bridge
                 case "payloads.importFromDir":
                 {
                     var dir = RequireString(args, "sourceDir");
-                    var count = ServerPayloadService.ImportFromDirectory(dir);
-                    return new { importedCount = count, profiles = ServerPayloadService.ListProfiles() };
+                    return await Task.Run(() =>
+                    {
+                        var warnings = new List<string>();
+                        var count = ServerPayloadService.ImportFromDirectory(dir, warnings);
+                        return new { importedCount = count, profiles = ServerPayloadService.ListProfiles(), warnings };
+                    }).ConfigureAwait(false);
                 }
 
                 case "migration.detect":
-                    return XelMigrationService.DetectLegacyInstallation();
+                    return await Task.Run(XelMigrationService.DetectLegacyInstallation).ConfigureAwait(false);
 
                 case "migration.dismiss":
-                    XelMigrationService.DismissMigrationPrompt();
+                    await _preferenceFiles.StartNew(XelMigrationService.DismissMigrationPrompt).ConfigureAwait(false);
                     return true;
 
                 case "migration.import":
@@ -569,15 +625,19 @@ namespace TalosLauncher.Host.Bridge
                 }
 
                 case "settings.get":
-                    return SettingsService.GetSettings(_isElevated);
+                    return await _preferenceFiles.StartNew(() => SettingsService.GetSettings(_isElevated)).ConfigureAwait(false);
 
                 case "settings.update":
                 {
                     var reqObj = args.HasValue
                         ? JsonSerializer.Deserialize<UpdateSettingsRequest>(args.Value.GetRawText(), JsonOptions)
                         : new UpdateSettingsRequest();
-                    var updated = SettingsService.UpdateSettings(reqObj, _isElevated);
-                    await _window.Dispatcher.InvokeAsync(() => _window.ApplyTrayVisibility(updated.ShowTrayIcon));
+                    var updated = await _preferenceFiles.StartNew(() => SettingsService.UpdateSettings(reqObj, _isElevated));
+                    await _window.Dispatcher.InvokeAsync(() =>
+                    {
+                        _window.ApplyTrayVisibility(updated.ShowTrayIcon);
+                        _window.SetLowResourceMode(updated.LowResourceMode);
+                    });
                     return updated;
                 }
 
@@ -599,17 +659,22 @@ namespace TalosLauncher.Host.Bridge
                 case "logs.get":
                 {
                     var maxLines = GetInt(args, "maxLines") ?? 400;
-                    return SettingsService.GetLogsText(maxLines);
+                    return await Task.Run(() => SettingsService.GetLogsText(maxLines)).ConfigureAwait(false);
                 }
 
                 case "sign.getSkyland":
-                    return SignService.GetSkylandState();
+                    return await Task.Run(SignService.GetSkylandState).ConfigureAwait(false);
 
                 case "sign.skylandCreateQr":
                     return await SignService.CreateSkylandQrAsync().ConfigureAwait(false);
 
                 case "sign.skylandPollQr":
-                    return await SignService.PollSkylandQrAsync(RequireString(args, "scanId")).ConfigureAwait(false);
+                {
+                    // Finish the network attempt before the UI's 30-second RPC deadline.
+                    using var poll = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                    return await SignService.PollSkylandQrAsync(RequireString(args, "scanId"), poll.Token)
+                        .ConfigureAwait(false);
+                }
 
                 case "sign.skylandSendCode":
                     await SignService.SendSkylandPhoneCodeAsync(RequireString(args, "phone")).ConfigureAwait(false);
@@ -626,27 +691,35 @@ namespace TalosLauncher.Host.Bridge
                         RequireString(args, "password")).ConfigureAwait(false);
 
                 case "sign.skylandAddTokens":
-                    return SignService.AppendSkylandTokens(RequireString(args, "tokens"));
+                {
+                    var tokens = RequireString(args, "tokens");
+                    return await _preferenceFiles.StartNew(() => SignService.AppendSkylandTokens(tokens)).ConfigureAwait(false);
+                }
 
                 case "sign.skylandRemoveToken":
-                    return SignService.RemoveSkylandToken(GetInt(args, "index") ?? -1);
+                {
+                    var index = GetInt(args, "index") ?? -1;
+                    return await _preferenceFiles.StartNew(() => SignService.RemoveSkylandToken(index)).ConfigureAwait(false);
+                }
 
                 case "sign.skylandClearTokens":
-                    return SignService.ClearSkylandTokens();
+                    return await _preferenceFiles.StartNew(SignService.ClearSkylandTokens).ConfigureAwait(false);
 
                 case "sign.skylandSignNow":
                     return await SignService.SignSkylandNowAsync().ConfigureAwait(false);
 
                 case "sign.skylandUpdateSettings":
-                    return SignService.UpdateSkylandSettings(
-                        GetBool(args, "signEnabled"),
-                        GetBool(args, "startupSignEnabled"));
+                {
+                    var signEnabled = GetBool(args, "signEnabled");
+                    var startupSignEnabled = GetBool(args, "startupSignEnabled");
+                    return await _preferenceFiles.StartNew(() => SignService.UpdateSkylandSettings(signEnabled, startupSignEnabled)).ConfigureAwait(false);
+                }
 
                 case "sign.skylandClearLogs":
-                    return SignService.ClearSkylandLogs();
+                    return await _preferenceFiles.StartNew(SignService.ClearSkylandLogs).ConfigureAwait(false);
 
                 case "sign.getSkport":
-                    return SignService.GetSkportState();
+                    return await Task.Run(SignService.GetSkportState).ConfigureAwait(false);
 
                 case "sign.skportLoginPassword":
                     return await SignService.LoginSkportByPasswordAsync(
@@ -654,32 +727,43 @@ namespace TalosLauncher.Host.Bridge
                         RequireString(args, "password")).ConfigureAwait(false);
 
                 case "sign.skportAddTokens":
-                    return SignService.AppendSkportTokens(RequireString(args, "tokens"));
+                {
+                    var tokens = RequireString(args, "tokens");
+                    return await _preferenceFiles.StartNew(() => SignService.AppendSkportTokens(tokens)).ConfigureAwait(false);
+                }
 
                 case "sign.skportRemoveToken":
-                    return SignService.RemoveSkportToken(GetInt(args, "index") ?? -1);
+                {
+                    var index = GetInt(args, "index") ?? -1;
+                    return await _preferenceFiles.StartNew(() => SignService.RemoveSkportToken(index)).ConfigureAwait(false);
+                }
 
                 case "sign.skportClearTokens":
-                    return SignService.ClearSkportTokens();
+                    return await _preferenceFiles.StartNew(SignService.ClearSkportTokens).ConfigureAwait(false);
 
                 case "sign.skportSignNow":
                     return await SignService.SignSkportNowAsync().ConfigureAwait(false);
 
                 case "sign.skportUpdateSettings":
-                    return SignService.UpdateSkportSettings(
-                        GetBool(args, "signEnabled"),
-                        GetBool(args, "startupSignEnabled"));
+                {
+                    var signEnabled = GetBool(args, "signEnabled");
+                    var startupSignEnabled = GetBool(args, "startupSignEnabled");
+                    return await _preferenceFiles.StartNew(() => SignService.UpdateSkportSettings(signEnabled, startupSignEnabled)).ConfigureAwait(false);
+                }
 
                 case "sign.skportClearLogs":
-                    return SignService.ClearSkportLogs();
+                    return await _preferenceFiles.StartNew(SignService.ClearSkportLogs).ConfigureAwait(false);
+
+                case "playtime.getStats":
+                    return await Task.Run(PlaytimeService.GetStats).ConfigureAwait(false);
 
                 case "dashboard.get":
-                    return DashboardService.GetCachedDashboard(RequireString(args, "iconName"));
+                    return await Task.Run(() => DashboardService.GetCachedDashboard(RequireString(args, "iconName"))).ConfigureAwait(false);
 
                 case "dashboard.refresh":
-                    return await DashboardService.RefreshDashboardAsync(
+                    return await Task.Run(() => DashboardService.RefreshDashboardAsync(
                         RequireString(args, "iconName"),
-                        GetBool(args, "force") ?? false).ConfigureAwait(false);
+                        GetBool(args, "force") ?? false)).ConfigureAwait(false);
 
                 case "dashboard.switchRole":
                     return await DashboardService.SwitchRoleAsync(
@@ -687,14 +771,16 @@ namespace TalosLauncher.Host.Bridge
                         GetInt(args, "direction") ?? 1).ConfigureAwait(false);
 
                 case "dashboard.setExpanded":
-                    return DashboardService.SetExpanded(
+                    return await _preferenceFiles.StartNew(() => DashboardService.SetExpanded(
                         RequireString(args, "iconName"),
-                        GetBool(args, "expanded") ?? false);
+                        GetBool(args, "expanded") ?? false)).ConfigureAwait(false);
 
                 case "dashboard.setVisible":
-                    return DashboardService.SetVisible(
-                        RequireString(args, "iconName"),
-                        GetBool(args, "visible") ?? true);
+                {
+                    var iconName = RequireString(args, "iconName");
+                    var visible = GetBool(args, "visible") ?? true;
+                    return await _preferenceFiles.StartNew(() => DashboardService.SetVisible(iconName, visible)).ConfigureAwait(false);
+                }
 
                 default:
                     throw new NotSupportedException($"Unknown RPC method: {method}");
@@ -809,6 +895,12 @@ namespace TalosLauncher.Host.Bridge
             SignService.SignProgress -= OnSignProgress;
             DashboardService.DashboardUpdated -= OnDashboardUpdated;
             GameStatusService.StopMonitor();
+            if (_webView != null)
+            {
+                try { _webView.WebMessageReceived -= OnWebMessageReceived; }
+                catch (Exception ex) { LogHelper.LogError(ex, "BridgeDispatcher.DetachWebView"); }
+                _webView = null;
+            }
         }
     }
 }

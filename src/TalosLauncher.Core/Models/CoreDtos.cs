@@ -191,6 +191,7 @@ namespace TalosLauncher.Core.Models
     public sealed class PayloadProgressEvent
     {
         public string IconName { get; set; } = "";
+        public bool Automatic { get; set; }
         public string Stage { get; set; } = "";
         public string Version { get; set; } = "";
         public string CurrentFile { get; set; } = "";
@@ -254,6 +255,7 @@ namespace TalosLauncher.Core.Models
         public bool UseHardLink { get; set; }
         public string AccentMode { get; set; } = "game";
         public bool EnableVideoBackground { get; set; } = true;
+        public bool LowResourceMode { get; set; }
         public bool RequireAdminOnStartup { get; set; }
         public bool PayloadOnboardingDismissed { get; set; }
         public Dictionary<string, string> CustomVideoBgPaths { get; set; } = new();

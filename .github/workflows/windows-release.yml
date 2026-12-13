@@ -46,11 +46,13 @@ jobs:
           }
           & ./scripts/bootstrap-third-party.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build frontend
+      - name: Test and build frontend
         working-directory: frontend
         shell: pwsh
         run: |
           npm.cmd ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm.cmd run build
           exit $LASTEXITCODE

@@ -88,7 +88,11 @@ namespace XelLauncher.Helpers
         public DateTimeOffset UpdatedAtUtc { get; set; }
         public int FileCount { get; set; }
         public long TotalBytes { get; set; }
+        // Older state files contain only the summary of the remote game_files manifest.
+        public List<ServerPayloadFileDigest> Files { get; set; }
     }
+
+    public sealed record ServerPayloadFileDigest(string RelativePath, long Size, string Md5);
 
     public sealed class ServerPayloadUpdateProgress
     {
@@ -295,14 +299,22 @@ namespace XelLauncher.Helpers
 
             try
             {
-                return JsonSerializer.Deserialize<ServerPayloadState>(
-                    File.ReadAllText(path), StateJsonOptions);
+                return ReadPayloadState(path);
             }
             catch (Exception ex)
             {
                 LogHelper.LogError(ex, $"ServerPayloadState.Load({iconName})");
                 return null;
             }
+        }
+
+        internal static ServerPayloadState ReadPayloadState(string path)
+        {
+            var info = new FileInfo(path);
+            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length > 4 * MiB)
+                throw new InvalidDataException("资源清单路径或大小异常。");
+            return JsonSerializer.Deserialize<ServerPayloadState>(
+                File.ReadAllText(path), StateJsonOptions) ?? throw new InvalidDataException("资源清单为空。");
         }
 
         public static bool IsStateCurrentVersion(
@@ -503,6 +515,8 @@ namespace XelLauncher.Helpers
                     $"No channel payload files were found in the {profile.IconName} manifest.");
 
             ValidateSelectedPayload(profile, selectedFiles);
+            var digests = selectedFiles.Select(x =>
+                new ServerPayloadFileDigest(x.RelativePath, x.Size, x.Md5)).ToList();
 
             var payloadDirectory = GetPayloadDirectory(profile);
             var previousState = GetState(profile.IconName);
@@ -517,9 +531,9 @@ namespace XelLauncher.Helpers
                     StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(previousState.ManifestSha256, remote.ManifestSha256,
                     StringComparison.OrdinalIgnoreCase) &&
-                await IsPayloadDirectoryCurrentAsync(
-                        profile, payloadDirectory, selectedFiles, progress,
-                        remote.Version, cancellationToken)
+                await VerifyAndRefreshStateAsync(
+                        profile, payloadDirectory, digests, previousState,
+                        GetStatePath(profile), progress, cancellationToken)
                     .ConfigureAwait(false))
             {
                 if (profile.GameFamily != GameFamily.Endfield)
@@ -661,6 +675,7 @@ namespace XelLauncher.Helpers
                     ManifestSha256 = remote.ManifestSha256,
                     UpdatedAtUtc = DateTimeOffset.UtcNow,
                     FileCount = selectedFiles.Count,
+                    Files = digests,
                     TotalBytes = selectedFiles.Sum(x => x.Size)
                 };
 
@@ -669,7 +684,7 @@ namespace XelLauncher.Helpers
                 await accessGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    ApplyStagedPayload(profile, stagingDirectory, state);
+                    ApplyStagedPayload(profile, stagingDirectory, state, PayloadRoot, preserveBackup: false);
                 }
                 finally
                 {
@@ -1040,7 +1055,7 @@ namespace XelLauncher.Helpers
             throw new IOException($"Download failed after {maxAttempts} attempts: {uri}");
         }
 
-        private static async Task<bool> HasExpectedMd5Async(
+        internal static async Task<bool> HasExpectedMd5Async(
             string filePath,
             string expectedMd5,
             CancellationToken cancellationToken)
@@ -1055,12 +1070,13 @@ namespace XelLauncher.Helpers
                 .Equals(expectedMd5, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static async Task<bool> IsPayloadDirectoryCurrentAsync(
+        internal static async Task<bool> VerifyAndRefreshStateAsync(
             ServerPayloadProfile profile,
             string directory,
-            IReadOnlyList<RemotePayloadFile> files,
+            List<ServerPayloadFileDigest> files,
+            ServerPayloadState previousState,
+            string statePath,
             IProgress<ServerPayloadUpdateProgress> progress,
-            string version,
             CancellationToken cancellationToken)
         {
             for (var i = 0; i < files.Count; i++)
@@ -1068,7 +1084,7 @@ namespace XelLauncher.Helpers
                 cancellationToken.ThrowIfCancellationRequested();
                 var node = files[i];
                 Report(progress, profile, ServerPayloadUpdateStage.Comparing,
-                    version, node.RelativePath, i + 1, files.Count);
+                    previousState.Version, node.RelativePath, i + 1, files.Count);
 
                 var path = SafeCombine(directory, node.RelativePath);
                 if (!File.Exists(path)) return false;
@@ -1083,52 +1099,78 @@ namespace XelLauncher.Helpers
                 }
             }
 
+            // Backfill old summaries only after the remote comparison verified every file.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (previousState.Files == null || !previousState.Files.SequenceEqual(files))
+            {
+                previousState.Files = files;
+                WriteStateAtomic(statePath, previousState);
+            }
             return true;
+        }
+
+        internal static async Task ApplyImportedPayloadAsync(
+            ServerPayloadProfile profile, string stagingDirectory, ServerPayloadState state,
+            string payloadRoot, CancellationToken ct)
+        {
+            // Linked runtime updates also acquire the update lock before the directory lock.
+            var update = UpdateLocks.GetOrAdd(profile.IconName, _ => new SemaphoreSlim(1, 1));
+            await update.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await UsePayloadDirectoryAsync(profile.IconName, _ =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    ApplyStagedPayload(profile, stagingDirectory, state, payloadRoot, preserveBackup: true);
+                    if (string.Equals(payloadRoot, PayloadRoot, StringComparison.OrdinalIgnoreCase))
+                        SetCurrentVersionState(profile.IconName, null);
+                    return Task.FromResult(true);
+                }, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                update.Release();
+            }
         }
 
         private static void ApplyStagedPayload(
             ServerPayloadProfile profile,
             string stagingDirectory,
-            ServerPayloadState state)
+            ServerPayloadState state,
+            string payloadRoot,
+            bool preserveBackup)
         {
-            Directory.CreateDirectory(PayloadRoot);
-            Directory.CreateDirectory(StateRoot);
-
-            var targetDirectory = GetPayloadDirectory(profile);
-            var backupDirectory = targetDirectory + ".backup";
-            var statePath = GetStatePath(profile);
+            var stateDirectory = Directory.CreateDirectory(Path.Combine(payloadRoot, ".state"));
+            if (stateDirectory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("资源记录目录不能是链接。");
+            var targetDirectory = Path.Combine(payloadRoot, profile.PayloadDirectoryName);
+            var backupDirectory = Path.Combine(payloadRoot,
+                $".{profile.PayloadDirectoryName}-{(preserveBackup ? "before-import" : "backup")}-{Guid.NewGuid():N}");
+            var statePath = Path.Combine(stateDirectory.FullName, profile.PayloadDirectoryName + ".json");
             var targetMovedToBackup = false;
             var stagingMovedToTarget = false;
-
-            /* Legacy official Games.exe cache preservation is disabled.
-            if (profile.GameFamily == GameFamily.Endfield && Directory.Exists(targetDirectory))
-            {
-                string existingGames = Path.Combine(targetDirectory, "Games.exe");
-                if (File.Exists(existingGames) &&
-                    !File.GetAttributes(existingGames).HasFlag(FileAttributes.ReparsePoint))
-                    File.Copy(existingGames, Path.Combine(stagingDirectory, "Games.exe"));
-            }
-            */
-
-            if (Directory.Exists(backupDirectory))
-                DeleteControlledDirectory(backupDirectory);
 
             try
             {
                 if (Directory.Exists(targetDirectory))
                 {
+                    if (File.GetAttributes(targetDirectory).HasFlag(FileAttributes.ReparsePoint))
+                        throw new InvalidDataException("切服资源目标目录不能是链接。");
                     Directory.Move(targetDirectory, backupDirectory);
                     targetMovedToBackup = true;
                 }
 
                 Directory.Move(stagingDirectory, targetDirectory);
                 stagingMovedToTarget = true;
-                WriteStateAtomic(statePath, state);
+                if (state == null)
+                    File.Delete(statePath);
+                else
+                    WriteStateAtomic(statePath, state);
             }
             catch
             {
                 if (stagingMovedToTarget && Directory.Exists(targetDirectory))
-                    DeleteControlledDirectory(targetDirectory);
+                    Directory.Move(targetDirectory, stagingDirectory);
 
                 if (targetMovedToBackup && Directory.Exists(backupDirectory))
                     Directory.Move(backupDirectory, targetDirectory);
@@ -1136,7 +1178,7 @@ namespace XelLauncher.Helpers
                 throw;
             }
 
-            if (targetMovedToBackup && Directory.Exists(backupDirectory))
+            if (!preserveBackup && targetMovedToBackup && Directory.Exists(backupDirectory))
             {
                 try
                 {
@@ -1153,9 +1195,16 @@ namespace XelLauncher.Helpers
         private static void WriteStateAtomic(string path, ServerPayloadState state)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tempPath = path + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(state, StateJsonOptions));
-            File.Move(tempPath, path, true);
+            var tempPath = path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(state, StateJsonOptions));
+                File.Move(tempPath, path, true);
+            }
+            finally
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+            }
         }
 
         private static string GetPayloadDirectory(ServerPayloadProfile profile)
@@ -1163,7 +1212,7 @@ namespace XelLauncher.Helpers
             return Path.Combine(PayloadRoot, profile.PayloadDirectoryName);
         }
 
-        private static string GetStatePath(ServerPayloadProfile profile)
+        internal static string GetStatePath(ServerPayloadProfile profile)
         {
             return Path.Combine(StateRoot, profile.PayloadDirectoryName + ".json");
         }

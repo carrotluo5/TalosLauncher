@@ -83,6 +83,80 @@
   background-color: rgba(50, 50, 58, 0.88);
 }
 
+/* Blur only the inert launcher. Clip each result before it reaches the WPF bezel.
+   Keep the dialog, its backdrop, and all portaled drag previews outside. */
+.launcher-island {
+  overflow: hidden;
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgb(0 0 0 / 16%);
+}
+
+.launcher-island > :is(aside, main) {
+  transition: filter 200ms cubic-bezier(0.33333, 1, 0.66667, 1);
+}
+
+.launcher-surface[inert][data-low-resource="false"] > .launcher-island > :is(aside, main) {
+  filter: blur(9px);
+}
+
+/* Small, pre-blurred crops of the cover or video. No interaction can change
+   the source of this layer. The base fills also work with missing artwork. */
+.hg-frost {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.16;
+}
+
+.hg-tool-rail {
+  background-color: #373941;
+  box-shadow: -4px 4px 20px rgb(0 0 0 / 14%), inset 1px 0 rgb(255 255 255 / 24%);
+}
+
+.hg-tool-rail > .hg-frost {
+  opacity: 0.64;
+}
+
+.hg-notices {
+  background-color: #18171a;
+}
+
+.hg-notices > .hg-frost {
+  opacity: 0.24;
+}
+
+.hg-popover {
+  isolation: isolate;
+  background-color: #19191f;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 32%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+}
+
+.hg-dialog {
+  background-color: rgb(29 30 36 / 96%);
+  box-shadow: 0 16px 42px rgb(0 0 0 / 42%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+}
+
+.dialog-pending {
+  visibility: hidden;
+  animation: reveal-loading 0s 140ms forwards;
+}
+
+@keyframes reveal-loading {
+  to { visibility: visible; }
+}
+
+/* An unpaired metric becomes a summary row instead of leaving an empty cell. */
+.dashboard-metrics > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
 .hg-text-shadow {
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.45);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ArrowDownToLine,
   CheckCircle2,
@@ -16,12 +16,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import { rpc } from '../../bridge/client';
+import type { PayloadProgressEvent, ServerPayloadInfoDto } from '../../bridge/types';
+import { createPayloadTabRefresh, migrationLoadPath, readSettingsTab } from '../../store/settingsTabs';
 import {
   useLauncherStore,
+  hasAutomaticPayloadUpdate,
   type GlobalSettingsTab,
 } from '../../store/useLauncherStore';
 import { formatBytes } from '../../utils/format';
+import { payloadProgressText, summarizePayloadUpdate } from '../../utils/payloadUpdates';
 import { AppUpdatePanel } from '../AppUpdatePanel';
+import { PayloadIntegrityCheck } from '../PayloadIntegrityCheck';
 import { ModalShell } from './ModalShell';
 
 const TABS: { id: GlobalSettingsTab; label: string; icon: typeof Settings }[] = [
@@ -33,17 +38,39 @@ const TABS: { id: GlobalSettingsTab; label: string; icon: typeof Settings }[] = 
   { id: 'about', label: '关于项目', icon: Info },
 ];
 
+function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-1.5">
+      {title && <h3 className="px-1 text-xs font-semibold text-zinc-300">{title}</h3>}
+      <div className="divide-y divide-white/8 overflow-hidden rounded-xl border border-white/10 bg-white/[0.025]">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function payloadBadge(profile: ServerPayloadInfoDto, progress?: PayloadProgressEvent) {
+  const neutral = 'bg-zinc-700/40 text-zinc-400';
+  if (progress?.failed) return ['更新失败', 'bg-red-500/15 text-red-300'];
+  if (progress?.stage === 'Cancelled') return ['已取消', neutral];
+  if (progress && !progress.done) return ['更新中', 'bg-amber-500/15 text-amber-300'];
+  if (profile.isCurrentVersion) return ['已是最新', 'bg-emerald-500/15 text-emerald-300'];
+  if (profile.directoryExists) return ['已就绪', 'bg-sky-500/15 text-sky-300'];
+  return ['未拉取', neutral];
+}
+
 export function GlobalSettingsModal() {
   const settings = useLauncherStore((s) => s.settings);
   const windowState = useLauncherStore((s) => s.windowState);
   const tab = useLauncherStore((s) => s.globalSettingsTab);
+  const open = useLauncherStore((s) => s.modal === 'globalSettings');
   const openModal = useLauncherStore((s) => s.openModal);
   const closeModal = useLauncherStore((s) => s.closeModal);
-  const updateSettings = useLauncherStore((s) => s.updateSettings);
+  const saveSettings = useLauncherStore((s) => s.updateSettings);
 
   const payloads = useLauncherStore((s) => s.payloads);
   const payloadProgress = useLauncherStore((s) => s.payloadProgress);
-  const loadPayloads = useLauncherStore((s) => s.loadPayloads);
+  const [refreshPayloadTab] = useState(createPayloadTabRefresh);
   const setPayloadAutoUpdate = useLauncherStore((s) => s.setPayloadAutoUpdate);
   const updatePayloads = useLauncherStore((s) => s.updatePayloads);
   const cancelPayloads = useLauncherStore((s) => s.cancelPayloads);
@@ -53,46 +80,44 @@ export function GlobalSettingsModal() {
   const importMigration = useLauncherStore((s) => s.importMigration);
   const pushToast = useLauncherStore((s) => s.pushToast);
 
-  const [payloadUpdating, setPayloadUpdating] = useState(false);
+  const payloadUpdating = useLauncherStore((s) => s.payloadUpdating);
+  const [importing, setImporting] = useState(false);
   const [logsText, setLogsText] = useState('');
+  const [logRevision, refreshLogs] = useState(0);
   const [migConfig, setMigConfig] = useState(true);
   const [migAccounts, setMigAccounts] = useState(true);
   const [migPlaytime, setMigPlaytime] = useState(true);
   const [migCovers, setMigCovers] = useState(true);
   const [migPayloads, setMigPayloads] = useState(true);
-  const [migLoadPath, setMigLoadPath] = useState(
-    migration?.detectedLoadPath ?? '',
-  );
+  const [customLoadPath, setCustomLoadPath] = useState<string>();
+  const migLoadPath = migrationLoadPath(customLoadPath, migration);
   const [migBusy, setMigBusy] = useState(false);
+  const automatic = useLauncherStore(hasAutomaticPayloadUpdate);
+  const payloadBusy = payloadUpdating || automatic || importing || migBusy;
+  const showError = (err: unknown) => pushToast('error', err instanceof Error ? err.message : String(err));
+  const updateSettings = (patch: Parameters<typeof saveSettings>[0]) => saveSettings(patch).catch(showError);
 
   useEffect(() => {
-    if (tab === 'logs') {
-      void rpc<string>('logs.get', { maxLines: 500 }).then(setLogsText);
-    } else if (tab === 'payloads') {
-      void loadPayloads();
-    } else if (tab === 'migration') {
-      void rpc<typeof migration>('migration.detect').then((det) => {
-        if (det) {
-          useLauncherStore.setState({ migration: det });
-          if (!migLoadPath && det.detectedLoadPath) {
-            setMigLoadPath(det.detectedLoadPath);
-          }
-        }
-      });
-    }
-  }, [tab]);
+    if (open && (tab === 'migration' || tab === 'logs')) return readSettingsTab(tab, setLogsText);
+  }, [open, tab, logRevision]);
+
+  useEffect(() => {
+    refreshPayloadTab(open && tab === 'payloads', payloadBusy);
+  }, [open, tab, payloadBusy, refreshPayloadTab]);
 
   if (!settings) return null;
 
+  const failedTargets = payloads
+    .filter((p) => p.supportsOnlineUpdate && payloadProgress[p.iconName]?.failed)
+    .map((p) => p.iconName);
+
   const handleUpdateAllPayloads = async (targets: string[]) => {
-    setPayloadUpdating(true);
+    if (!targets.length || payloadBusy) return;
     try {
-      await updatePayloads(targets, false);
-      pushToast('success', '切服资源检查更新完成。');
+      const summary = summarizePayloadUpdate(await updatePayloads(targets, false));
+      pushToast(summary.kind, summary.message);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
-    } finally {
-      setPayloadUpdating(false);
+      showError(err);
     }
   };
 
@@ -102,7 +127,12 @@ export function GlobalSettingsModal() {
       initialDirectory: migLoadPath || undefined,
     });
     if (!dir) return;
-    await importPayloadsFromDir(dir);
+    setImporting(true);
+    try {
+      await importPayloadsFromDir(dir);
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleMigrationRun = async () => {
@@ -116,10 +146,12 @@ export function GlobalSettingsModal() {
         importPayloads: migPayloads,
         customLoadPath: migLoadPath,
       });
-      pushToast(
-        'success',
-        `迁移成功：${res.importedGames} 个游戏、${res.importedAccounts} 个账号、${res.importedPayloadChannels} 个切服目录。`,
-      );
+      const counts = `已迁移 ${res.importedGames} 个游戏、${res.importedAccounts} 个账号、${res.importedPayloadChannels} 个切服目录。`;
+      if (res.warnings?.length) {
+        pushToast('warn', `${counts}有 ${res.warnings.length} 条提示。${res.warnings[0]}`);
+      } else {
+        pushToast('success', counts);
+      }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : String(err));
     } finally {
@@ -131,18 +163,25 @@ export function GlobalSettingsModal() {
     title: string,
     checked: boolean,
     onChange: (val: boolean) => void,
-    hint?: string,
+    note?: { badge?: string; description?: string },
   ) => (
-    <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.025] px-4 py-3 transition hover:border-white/15">
-      <div className="min-w-0">
-        <div className="text-sm font-medium text-white">{title}</div>
-        {hint && <div className="mt-0.5 text-xs text-zinc-400">{hint}</div>}
-      </div>
+    <label className="flex min-h-[42px] cursor-pointer items-center justify-between gap-4 px-3.5 py-2 transition-colors hover:bg-white/5 focus-within:bg-white/5">
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium leading-5 text-zinc-100">
+          {title}
+          {note?.badge && (
+            <span className="rounded-md bg-white/8 px-1.5 text-[11px] font-normal leading-[18px] text-zinc-300">{note.badge}</span>
+          )}
+        </span>
+        {note?.description && (
+          <span className="mt-0.5 block text-balance text-xs leading-[18px] text-zinc-400">{note.description}</span>
+        )}
+      </span>
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+        className="h-5 w-9 shrink-0 appearance-none rounded-full bg-white/20 p-[3px] transition-colors before:block before:size-3.5 before:rounded-full before:bg-zinc-100 before:shadow-sm before:transition-transform checked:bg-[var(--accent)] checked:before:translate-x-4 checked:before:bg-[var(--accent-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] motion-reduce:before:transition-none"
       />
     </label>
   );
@@ -153,9 +192,9 @@ export function GlobalSettingsModal() {
       widthClass="w-[860px]"
       onClose={closeModal}
     >
-      <div className="flex min-h-[420px] flex-col gap-5 sm:flex-row">
+      <div className="flex h-[min(500px,calc(85vh_-_108px))] flex-col gap-4 sm:flex-row">
         {/* Left Tab Rail */}
-        <nav className="flex shrink-0 flex-row gap-1 overflow-x-auto sm:w-44 sm:flex-col sm:border-r sm:border-white/10 sm:pr-4">
+        <nav className="flex shrink-0 gap-1 overflow-x-auto sm:w-44 sm:flex-col sm:border-r sm:border-white/10 sm:pr-4">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = t.id === tab;
@@ -163,10 +202,11 @@ export function GlobalSettingsModal() {
               <button
                 key={t.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => openModal('globalSettings', t.id)}
-                className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition ${
+                className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium leading-5 transition-colors ${
                   active
-                    ? 'bg-white/12 text-white font-semibold'
+                    ? 'bg-white/10 text-white'
                     : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
                 }`}
               >
@@ -181,49 +221,63 @@ export function GlobalSettingsModal() {
         </nav>
 
         {/* Right Content */}
-        <div className="min-w-0 flex-1">
+        <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]">
           {tab === 'general' && (
-            <div className="flex flex-col gap-3">
-              {renderToggle(
-                '共用目录启用硬链接运行时',
-                settings.useHardLink,
-                (v) => void updateSettings({ useHardLink: v }),
-              )}
-              {renderToggle(
-                '启动游戏后隐藏至托盘',
-                settings.hideToTrayOnLaunch,
-                (v) => void updateSettings({ hideToTrayOnLaunch: v }),
-              )}
-              {renderToggle(
-                '启动游戏后关闭启动器',
-                settings.closeAfterLaunch,
-                (v) => void updateSettings({ closeAfterLaunch: v }),
-              )}
-              {renderToggle(
-                '关闭窗口时最小化到托盘',
-                settings.minimizeToTray,
-                (v) =>
-                  void updateSettings({
-                    minimizeToTray: v,
-                    showTrayIcon: v || settings.showTrayIcon,
-                  }),
-              )}
-              {renderToggle(
-                '启动时请求管理员权限 (UAC)',
-                settings.requireAdminOnStartup,
-                (v) => void updateSettings({ requireAdminOnStartup: v }),
-                '重启生效',
-              )}
-              {renderToggle(
-                '归档官方封面与公告横幅',
-                settings.archiveLauncherImages,
-                (v) => void updateSettings({ archiveLauncherImages: v }),
-              )}
+            <div className="flex flex-col gap-3.5">
+              <SettingsGroup title="游戏运行">
+                {renderToggle(
+                  '共用目录启用硬链接运行时',
+                  settings.useHardLink,
+                  (v) => void updateSettings({ useHardLink: v }),
+                )}
+                {renderToggle(
+                  '游戏运行时低资源模式',
+                  settings.lowResourceMode,
+                  (v) => void updateSettings({ lowResourceMode: v }),
+                  { description: '切出启动器时暂停视频和轮播，最小化后尝试挂起页面。下载和计时继续。' },
+                )}
+              </SettingsGroup>
 
-              <div className="mt-2 flex flex-wrap gap-2">
+              <SettingsGroup title="启动与托盘">
+                {renderToggle(
+                  '启动时请求管理员权限 (UAC)',
+                  settings.requireAdminOnStartup,
+                  (v) => void updateSettings({ requireAdminOnStartup: v }),
+                  { badge: '重启生效' },
+                )}
+                {renderToggle(
+                  '启动游戏后隐藏至托盘',
+                  settings.hideToTrayOnLaunch,
+                  (v) => void updateSettings({ hideToTrayOnLaunch: v }),
+                )}
+                {renderToggle(
+                  '启动游戏后关闭启动器',
+                  settings.closeAfterLaunch,
+                  (v) => void updateSettings({ closeAfterLaunch: v }),
+                )}
+                {renderToggle(
+                  '关闭窗口时最小化到托盘',
+                  settings.minimizeToTray,
+                  (v) =>
+                    void updateSettings({
+                      minimizeToTray: v,
+                      showTrayIcon: v || settings.showTrayIcon,
+                    }),
+                )}
+              </SettingsGroup>
+
+              <SettingsGroup title="本地资源">
+                {renderToggle(
+                  '归档官方封面与公告横幅',
+                  settings.archiveLauncherImages,
+                  (v) => void updateSettings({ archiveLauncherImages: v }),
+                )}
+              </SettingsGroup>
+
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => void rpc('settings.openDir', { kind: 'config' })}
+                  onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
                   className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
@@ -231,7 +285,7 @@ export function GlobalSettingsModal() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void rpc('settings.openDir', { kind: 'payloads' })}
+                  onClick={() => void rpc('settings.openDir', { kind: 'payloads' }).catch(showError)}
                   className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
@@ -240,8 +294,8 @@ export function GlobalSettingsModal() {
                 {!windowState.isElevated && (
                   <button
                     type="button"
-                    onClick={() => void rpc('window.relaunchAsAdmin')}
-                    className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/12 px-3 py-2 text-xs text-amber-200 hover:bg-amber-400/22"
+                    onClick={() => void rpc('window.relaunchAsAdmin').catch(showError)}
+                    className="ml-auto flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/12 px-3 py-2 text-xs text-amber-200 hover:bg-amber-400/22"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" />
                     <span>管理员重启</span>
@@ -263,12 +317,24 @@ export function GlobalSettingsModal() {
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleImportPayloadsFolder()}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/8 px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/15"
+                    disabled={payloadBusy}
+                    onClick={() => void handleImportPayloadsFolder().catch(showError)}
+                    className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/8 px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/15 disabled:opacity-40"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
-                    <span>从本地目录导入</span>
+                    <span>{importing ? '导入中…' : '从本地目录导入'}</span>
                   </button>
+                  {!payloadBusy && failedTargets.length > 0 && (
+                    <button
+                      type="button"
+                      data-testid="payload-retry-failed"
+                      onClick={() => void handleUpdateAllPayloads(failedTargets)}
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-400/20"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>重试失败项 ({failedTargets.length})</span>
+                    </button>
+                  )}
                   {payloadUpdating ? (
                     <button
                       type="button"
@@ -281,6 +347,7 @@ export function GlobalSettingsModal() {
                   ) : (
                     <button
                       type="button"
+                      disabled={payloadBusy || !payloads.some((p) => p.supportsOnlineUpdate)}
                       onClick={() =>
                         void handleUpdateAllPayloads(
                           payloads
@@ -288,7 +355,7 @@ export function GlobalSettingsModal() {
                             .map((p) => p.iconName),
                         )
                       }
-                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition hover:brightness-110"
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition hover:brightness-110 disabled:opacity-40"
                       style={{
                         backgroundColor: 'var(--accent)',
                         color: 'var(--accent-fg)',
@@ -301,10 +368,15 @@ export function GlobalSettingsModal() {
                 </div>
               </div>
 
+              <p className="text-xs leading-5 text-zinc-400">
+                {automatic ? '正在自动更新切服资源，可在下载任务中心查看进度。'
+                  : '点击盾牌检查本地文件。点击刷新可在线检查更新并修复文件，Steam 资源需重新导入。'}
+              </p>
               <div className="flex flex-col gap-2">
                 {payloads.map((p) => {
                   const prog = payloadProgress[p.iconName];
-                  const active = prog && !prog.done;
+                  const progressText = prog?.stage === 'Cancelled' ? '' : payloadProgressText(prog);
+                  const [badge, color] = payloadBadge(p, prog);
                   return (
                     <div
                       key={p.iconName}
@@ -315,11 +387,12 @@ export function GlobalSettingsModal() {
                           <input
                             type="checkbox"
                             checked={p.autoUpdateEnabled}
+                            disabled={payloadBusy}
                             onChange={(e) =>
                               void setPayloadAutoUpdate(
                                 p.iconName,
                                 e.target.checked,
-                              )
+                              ).catch(showError)
                             }
                             title="游戏更新后自动更新此服切服资源"
                             className="h-4 w-4 shrink-0 accent-[var(--accent)]"
@@ -336,36 +409,27 @@ export function GlobalSettingsModal() {
                               {p.payloadDirectoryName}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-zinc-400 font-mono-tech">
-                            {active
-                              ? `${prog.stage} ${prog.currentFile}`
-                              : p.directoryExists
-                                ? `v${p.version || '?'} · ${p.fileCount} 文件 · ${formatBytes(p.totalBytes)}`
-                                : '未拉取'}
+                          <div
+                            title={progressText || undefined}
+                            className={`mt-0.5 truncate font-mono-tech text-[11px] ${prog?.failed ? 'text-red-300' : 'text-zinc-400'}`}
+                          >
+                            {progressText || (p.directoryExists
+                              ? `v${p.version || '?'} · ${p.fileCount} 文件 · ${formatBytes(p.totalBytes)}`
+                              : '未拉取')}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-medium ${
-                            p.isCurrentVersion
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : p.directoryExists
-                                ? 'bg-sky-500/15 text-sky-300'
-                                : 'bg-zinc-700/40 text-zinc-400'
-                          }`}
-                        >
-                          {p.isCurrentVersion
-                            ? '已是最新'
-                            : p.directoryExists
-                              ? '已就绪'
-                              : '未拉取'}
-                        </span>
+                        <PayloadIntegrityCheck profile={p} disabled={payloadBusy}>
+                          <span className={`rounded px-2 py-0.5 text-[10px] font-medium ${color}`}>
+                            {badge}
+                          </span>
+                        </PayloadIntegrityCheck>
                         {p.supportsOnlineUpdate && (
                           <button
                             type="button"
-                            disabled={payloadUpdating}
+                            disabled={payloadBusy}
                             onClick={() =>
                               void handleUpdateAllPayloads([p.iconName])
                             }
@@ -397,14 +461,14 @@ export function GlobalSettingsModal() {
                 )}
               </div>
 
-              <div className="flex flex-col gap-2">
+              <SettingsGroup>
                 {renderToggle(
                   '游戏配置 (config.json)',
                   migConfig,
                   setMigConfig,
-                  migration?.configExists
+                  { badge: migration?.configExists
                     ? `检测到 ${migration.configuredGamesCount} 项`
-                    : '未检测到',
+                    : '未检测到' },
                 )}
                 {renderToggle(
                   '账号快照与游玩时长',
@@ -413,27 +477,27 @@ export function GlobalSettingsModal() {
                     setMigAccounts(v);
                     setMigPlaytime(v);
                   },
-                  `${migration?.accountBackupCount ?? 0} 份快照`,
+                  { badge: `${migration?.accountBackupCount ?? 0} 份快照` },
                 )}
                 {renderToggle(
                   '封面与公告缓存',
                   migCovers,
                   setMigCovers,
-                  migration?.hasCovers ? '已检测' : '无',
+                  { badge: migration?.hasCovers ? '已检测' : '无' },
                 )}
                 {renderToggle(
                   '切服资源目录 (load/)',
                   migPayloads,
                   setMigPayloads,
                 )}
-              </div>
+              </SettingsGroup>
 
               {migPayloads && (
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={migLoadPath}
-                    onChange={(e) => setMigLoadPath(e.target.value)}
+                    onChange={(e) => setCustomLoadPath(e.target.value)}
                     placeholder="原 XelLauncher 的 load 目录路径..."
                     className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white font-mono-tech outline-none focus:border-white/35"
                   />
@@ -443,8 +507,8 @@ export function GlobalSettingsModal() {
                       const picked = await rpc<string | null>('dialog.pickFolder', {
                         title: '选择原 XelLauncher load 目录',
                         initialDirectory: migLoadPath || undefined,
-                      });
-                      if (picked) setMigLoadPath(picked);
+                      }).catch(showError);
+                      if (picked) setCustomLoadPath(picked);
                     }}
                     className="rounded-xl border border-white/15 bg-white/8 px-3 py-2 text-xs text-zinc-200 hover:bg-white/15"
                   >
@@ -456,7 +520,7 @@ export function GlobalSettingsModal() {
               <div className="flex justify-end">
                 <button
                   type="button"
-                  disabled={migBusy}
+                  disabled={migBusy || (migPayloads && payloadBusy)}
                   onClick={() => void handleMigrationRun()}
                   className="flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-bold transition hover:brightness-110 disabled:opacity-50"
                   style={{
@@ -522,40 +586,36 @@ export function GlobalSettingsModal() {
                 </div>
               </div>
 
-              {renderToggle(
-                '显示游戏数据面板',
-                settings.showGameData,
-                (v) => void updateSettings({ showGameData: v }),
-              )}
-
-              {renderToggle(
-                '启用自定义视频背景',
-                settings.enableVideoBackground,
-                (v) => void updateSettings({ enableVideoBackground: v }),
-              )}
-
-              {renderToggle(
-                '隐藏右侧快捷工具栏',
-                settings.hideToolSidebar,
-                (v) => void updateSettings({ hideToolSidebar: v }),
-              )}
+              <SettingsGroup>
+                {renderToggle(
+                  '显示游戏数据面板',
+                  settings.showGameData,
+                  (v) => void updateSettings({ showGameData: v }),
+                )}
+                {renderToggle(
+                  '启用自定义视频背景',
+                  settings.enableVideoBackground,
+                  (v) => void updateSettings({ enableVideoBackground: v }),
+                )}
+                {renderToggle(
+                  '隐藏右侧快捷工具栏',
+                  settings.hideToolSidebar,
+                  (v) => void updateSettings({ hideToolSidebar: v }),
+                )}
+              </SettingsGroup>
             </div>
           )}
 
           {tab === 'logs' && (
-            <div className="flex h-[380px] flex-col gap-3">
+            <div className="flex h-full flex-col gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-zinc-400 font-mono-tech">
+                <span className="min-w-0 truncate text-xs text-zinc-400 font-mono-tech" title={settings.logsDir}>
                   {settings.logsDir}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      void rpc<string>('logs.get', { maxLines: 500 }).then(
-                        setLogsText,
-                      )
-                    }
+                    onClick={() => refreshLogs((revision) => revision + 1)}
                     className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-white/10"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -564,8 +624,9 @@ export function GlobalSettingsModal() {
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard.writeText(logsText);
-                      pushToast('success', '日志已复制到剪贴板。');
+                      void navigator.clipboard.writeText(logsText)
+                        .then(() => pushToast('success', '日志已复制到剪贴板。'))
+                        .catch(showError);
                     }}
                     className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-white/10"
                   >
@@ -575,7 +636,7 @@ export function GlobalSettingsModal() {
                   <button
                     type="button"
                     onClick={() =>
-                      void rpc('settings.openDir', { kind: 'logs' })
+                      void rpc('settings.openDir', { kind: 'logs' }).catch(showError)
                     }
                     className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-white/10"
                   >
@@ -611,7 +672,7 @@ export function GlobalSettingsModal() {
                     onClick={() =>
                       void rpc('app.openExternal', {
                         url: 'https://github.com/lTinchl/Xel-Launcher',
-                      })
+                      }).catch(showError)
                     }
                     className="flex items-center gap-1 text-sky-300 hover:underline"
                   >
@@ -623,7 +684,7 @@ export function GlobalSettingsModal() {
                     onClick={() =>
                       void rpc('app.openExternal', {
                         url: 'https://github.com/misaka10843/Hi3Helper.Plugin.Hypergryph',
-                      })
+                      }).catch(showError)
                     }
                     className="flex items-center gap-1 text-sky-300 hover:underline"
                   >

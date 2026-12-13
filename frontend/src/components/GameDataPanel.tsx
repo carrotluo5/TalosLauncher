@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
+  BarChart3,
   Award,
   CalendarCheck,
   ChevronDown,
@@ -17,31 +18,53 @@ import {
   UserCheck,
   Zap,
 } from 'lucide-react';
+import { FrostLayer, useFrostRefresh } from './StageFrost';
 import { isWebView2 } from '../bridge/client';
 import type { DashboardMetricDto } from '../bridge/types';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 export function GameDataPanel() {
+  const refreshFrost = useFrostRefresh();
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
+  const playtime = useLauncherStore((s) => s.statuses[s.selectedIconName]?.playtimeText);
   const dash = useLauncherStore((s) => s.dashboards[s.selectedIconName]);
   const settings = useLauncherStore((s) => s.settings);
   const setDashboardExpanded = useLauncherStore((s) => s.setDashboardExpanded);
+  const loadDashboard = useLauncherStore((s) => s.loadDashboard);
   const refreshDashboard = useLauncherStore((s) => s.refreshDashboard);
   const switchDashboardRole = useLauncherStore((s) => s.switchDashboardRole);
   const openSignHub = useLauncherStore((s) => s.openSignHub);
+  const openModal = useLauncherStore((s) => s.openModal);
 
   const [showDisclaimer, setShowDisclaimer] = useState(false);
 
   if (settings && !settings.showGameData) return null;
-  if (!dash || !dash.visible) return null;
+  if (!dash) {
+    if (!playtime) return null;
+    return (
+      <button
+        type="button"
+        data-testid="playtime-pill"
+        title="重新加载游戏数据面板"
+        onClick={() => void loadDashboard(selectedIconName)}
+        className="hg-glass-btn flex h-9 items-center gap-2 rounded-full px-3.5 text-xs font-medium text-white shadow-lg"
+      >
+        <Clock className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+        <span className="whitespace-nowrap font-mono-tech">{playtime}</span>
+        <RefreshCw className="h-3.5 w-3.5 text-zinc-300" />
+      </button>
+    );
+  }
+  if (!dash.visible) return null;
 
   const summaryText =
-    dash.playtimeSummary ||
+    playtime || dash.playtimeSummary ||
     [dash.weeklyPlaytime && `本周 ${dash.weeklyPlaytime}`, dash.totalPlaytime && `总计 ${dash.totalPlaytime}`]
       .filter(Boolean)
       .join(' · ') ||
     '暂无游玩时长记录';
 
+  const expanded = settings?.gameDataExpanded ?? dash.expanded;
   const levelBadge = dash.playerLevel
     ? dash.playerLevel.startsWith('Lv.')
       ? dash.playerLevel
@@ -54,32 +77,34 @@ export function GameDataPanel() {
       <button
         type="button"
         data-testid="playtime-pill"
-        onClick={() => void setDashboardExpanded(selectedIconName, !dash.expanded)}
-        title={dash.expanded ? '收起游戏数据面板' : '展开游戏数据面板'}
+        onClick={() => void setDashboardExpanded(selectedIconName, !expanded)}
+        aria-expanded={expanded}
+        title={expanded ? '收起游戏数据面板' : '展开游戏数据面板'}
         className="hg-glass-btn flex h-9 items-center gap-2 overflow-hidden rounded-full px-3.5 text-xs font-medium text-white shadow-lg"
       >
         <Clock className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
         <span className="whitespace-nowrap font-mono-tech">{summaryText}</span>
         <ChevronDown
           className={`h-3.5 w-3.5 shrink-0 text-zinc-300 transition-transform duration-200 ${
-            dash.expanded ? 'rotate-180' : ''
+            expanded ? 'rotate-180' : ''
           }`}
         />
       </button>
 
       {/* Animated floating dropdown card (no redundant playtime row or close button) */}
       <AnimatePresence>
-        {dash.expanded && (
+        {expanded && (
           <motion.section
+            onAnimationComplete={refreshFrost}
             key="game-data-dropdown"
             data-testid="game-data-dropdown"
-            initial={{ opacity: 0, y: -8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            initial={{ opacity: 0, y: -5 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            style={{ transformOrigin: 'top right' }}
-            className="absolute right-0 top-full z-40 mt-2 flex w-[336px] flex-col rounded-[14px] bg-[#18171a]/88 p-3.5 text-zinc-100 shadow-2xl backdrop-blur-xl"
+            className="absolute right-0 top-full z-40 mt-2 flex w-[336px] flex-col rounded-[14px] hg-popover p-3.5 text-zinc-100"
           >
+            <FrostLayer />
             {!dash.supportsGameData ? (
               <div className="rounded-xl bg-white/[0.06] px-3 py-2 text-xs text-zinc-300">
                 {dash.emptyMessage || '当前渠道仅统计本地游玩时长'}
@@ -174,7 +199,7 @@ export function GameDataPanel() {
                     )}
 
                     {showDisclaimer && dash.disclaimer && (
-                      <div className="absolute right-0 top-7 z-50 w-56 rounded-[12px] bg-[#1D1E24]/95 p-2.5 text-[11px] leading-relaxed text-zinc-200 shadow-2xl backdrop-blur-xl">
+                      <div className="absolute right-0 top-7 z-50 w-56 rounded-[12px] bg-[#24252c] p-2.5 text-[11px] leading-relaxed text-zinc-200 shadow-2xl">
                         {dash.disclaimer}
                       </div>
                     )}
@@ -182,7 +207,7 @@ export function GameDataPanel() {
                 </div>
 
                 {/* Metrics grid */}
-                <div className="grid grid-cols-2 gap-2">
+                <div className="dashboard-metrics grid grid-cols-2 gap-2">
                   {dash.metrics.map((metric, idx) => (
                     <MetricTile key={`${metric.iconName}_${idx}`} metric={metric} />
                   ))}
@@ -212,6 +237,15 @@ export function GameDataPanel() {
                 )}
               </div>
             )}
+            <button
+              type="button"
+              data-testid="open-playtime"
+              className="mt-3 flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 py-2 text-xs font-medium transition hover:bg-white/10"
+              onClick={() => openModal('playtime')}
+            >
+              <BarChart3 className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              游戏时长统计
+            </button>
           </motion.section>
         )}
       </AnimatePresence>
@@ -253,7 +287,7 @@ function MetricTile({ metric }: { metric: DashboardMetricDto }) {
     metric.current && metric.total ? `${metric.current} / ${metric.total}` : metric.rawText;
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-[10px] bg-white/[0.06] px-2.5 py-2">
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-[10px] bg-white/[0.06] px-2.5 py-2">
       <div className="flex items-center gap-1.5">
         {useNativeAssets && metric.iconUrl && !imgFailed ? (
           <img
@@ -268,14 +302,14 @@ function MetricTile({ metric }: { metric: DashboardMetricDto }) {
         <span className="truncate text-[11px] text-zinc-300">{metric.label}</span>
       </div>
 
-      <div className="font-mono-tech text-xs font-semibold text-white">
+      <div className="truncate font-mono-tech text-xs font-semibold text-white" title={valueText}>
         {valueText}
       </div>
 
       {metric.ratioPercent != null && (
-        <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/12">
+        <div className="col-span-2 h-[3px] w-full overflow-hidden rounded-full bg-white/12">
           <div
-            className="h-full rounded-full transition-all duration-300"
+            className="h-full rounded-full transition-[width] duration-300"
             style={{
               width: `${Math.min(100, Math.max(0, metric.ratioPercent))}%`,
               backgroundColor: 'var(--accent)',

@@ -20,9 +20,11 @@ namespace TalosLauncher.Core.Services
             PropertyNameCaseInsensitive = true
         };
 
-        public static LegacyDetectionDto DetectLegacyInstallation()
+        public static LegacyDetectionDto DetectLegacyInstallation() => DetectLegacyInstallation(TalosUiPreferences.Load());
+
+        internal static LegacyDetectionDto DetectLegacyInstallation(
+            TalosUiPreferencesData prefs, Func<string> findCandidateLoadPath = null)
         {
-            var prefs = TalosUiPreferences.Load();
             var legacyConfigPath = Path.Combine(LauncherPaths.LegacyXelConfigDir, "config.json");
             var configExists = File.Exists(legacyConfigPath);
 
@@ -52,7 +54,7 @@ namespace TalosLauncher.Core.Services
             var legacyCovers = Path.Combine(LauncherPaths.LegacyXelConfigDir, "GameCovers");
             var hasCovers = Directory.Exists(legacyCovers) && Directory.EnumerateFiles(legacyCovers, "*", SearchOption.AllDirectories).Any();
 
-            var loadPath = FindCandidateLoadPath();
+            var loadPath = (findCandidateLoadPath ?? FindCandidateLoadPath)();
             var channels = new List<string>();
             bool hasEndSteam = false;
             if (!string.IsNullOrWhiteSpace(loadPath) && Directory.Exists(loadPath))
@@ -206,7 +208,14 @@ namespace TalosLauncher.Core.Services
 
                 if (!string.IsNullOrWhiteSpace(loadSource) && Directory.Exists(loadSource))
                 {
-                    result.ImportedPayloadChannels = ImportPayloadDirectory(loadSource, result.Warnings, ct);
+                    try
+                    {
+                        result.ImportedPayloadChannels = ServerPayloadService.ImportFromDirectory(loadSource, result.Warnings, ct);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        result.Warnings.Add($"已跳过切服资源导入。{ex.Message}");
+                    }
                 }
             }
 
@@ -221,33 +230,98 @@ namespace TalosLauncher.Core.Services
             return result;
         }
 
-        public static int ImportPayloadDirectory(string sourceLoadDir, List<string> warnings, CancellationToken ct = default)
+        public static int ImportPayloadDirectory(string sourceLoadDir, List<string> warnings, CancellationToken ct = default) =>
+            ImportPayloadDirectoryAsync(sourceLoadDir, LauncherPaths.PayloadRootDir, warnings, ct).GetAwaiter().GetResult();
+
+        internal static async Task<int> ImportPayloadDirectoryAsync(
+            string sourceLoadDir, string destination, List<string> warnings, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(sourceLoadDir) || !Directory.Exists(sourceLoadDir))
                 return 0;
 
-            var normalizedSource = Path.GetFullPath(sourceLoadDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var normalizedDest = Path.GetFullPath(LauncherPaths.PayloadRootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (string.Equals(normalizedSource, normalizedDest, StringComparison.OrdinalIgnoreCase))
+            var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceLoadDir));
+            var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase) ||
+                source.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                target.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                warnings?.Add("导入目录不能与当前 load 目录重叠。");
                 return 0;
+            }
 
-            Directory.CreateDirectory(LauncherPaths.PayloadRootDir);
             int channelCount = 0;
-
-            foreach (var subDir in Directory.GetDirectories(normalizedSource))
+            foreach (var profile in GameChannelCatalog.ServerPayloadProfiles)
             {
                 ct.ThrowIfCancellationRequested();
-                var name = Path.GetFileName(subDir);
-                if (string.IsNullOrWhiteSpace(name) || string.Equals(name, ".staging", StringComparison.OrdinalIgnoreCase))
-                    continue;
+                var name = profile.PayloadDirectoryName;
+                var channel = Path.Combine(source, name);
+                if (!Directory.Exists(channel)) continue;
 
-                var destSub = Path.Combine(LauncherPaths.PayloadRootDir, name);
-                CopyDirectoryNonDestructive(subDir, destSub, warnings, ct);
-                if (!name.StartsWith(".", StringComparison.Ordinal))
+                var stage = Path.Combine(target, $".import-{name}-{Guid.NewGuid():N}");
+                var stageCreated = false;
+                try
+                {
+                    RejectLinkedDirectories(channel);
+                    RejectLinkedDirectories(target);
+                    ServerPayloadState state = null;
+                    var sourceState = Path.Combine(source, ".state", name + ".json");
+                    if (ServerPayloadUpdater.IsUpdateSupported(profile.IconName) && File.Exists(sourceState))
+                    {
+                        RejectLinkedDirectories(Path.GetDirectoryName(sourceState));
+                        state = ServerPayloadUpdater.ReadPayloadState(sourceState);
+                    }
+
+                    // Stage an independent snapshot. Never merge missing files from the old payload.
+                    Directory.CreateDirectory(stage);
+                    stageCreated = true;
+                    var fileCount = 0;
+                    long bytes = 0;
+                    foreach (var (relative, file) in PayloadIntegrityService.ManagedFiles(profile, channel, ct))
+                    {
+                        if (++fileCount > profile.MaxFileCount || file.Length > profile.MaxSingleFileBytes ||
+                            (bytes += file.Length) > profile.MaxTotalBytes)
+                            throw new InvalidDataException("资源数量或大小超出该渠道的限制。");
+                        var stagedFile = Path.Combine(stage, relative);
+                        Directory.CreateDirectory(Path.GetDirectoryName(stagedFile)!);
+                        using var input = file.OpenRead();
+                        using var output = new FileStream(stagedFile, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                    }
+
+                    var check = await PayloadIntegrityService.InspectAsync(profile, stage, state, ct: ct)
+                        .ConfigureAwait(false);
+                    if (check.Status is not ("verified" or "partial"))
+                        throw new InvalidDataException(check.Message);
+                    await ServerPayloadUpdater.ApplyImportedPayloadAsync(profile, stage, state, target, ct)
+                        .ConfigureAwait(false);
+                    stageCreated = false;
                     channelCount++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                {
+                    warnings?.Add($"已跳过 {name}。{ex.Message}");
+                }
+                finally
+                {
+                    try
+                    {
+                        if (stageCreated && Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        warnings?.Add($"无法清理 {name} 的导入临时目录。{ex.Message}");
+                    }
+                }
             }
 
             return channelCount;
+        }
+
+        private static void RejectLinkedDirectories(string path)
+        {
+            for (var current = new DirectoryInfo(path); current != null; current = current.Parent)
+                if (current.Exists && current.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("导入路径不能经过目录链接。");
         }
 
         private static void MergeGames(AppConfig legacy, AppConfig target, ImportLegacyResultDto result)

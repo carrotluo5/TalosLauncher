@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using TalosLauncher.Core.Models;
 using XelLauncher.Helpers;
+using XelLauncher.Models;
 
 namespace TalosLauncher.Core.Services
 {
@@ -25,6 +25,7 @@ namespace TalosLauncher.Core.Services
         public bool? UseHardLink { get; set; }
         public string AccentMode { get; set; }
         public bool? EnableVideoBackground { get; set; }
+        public bool? LowResourceMode { get; set; }
         public bool? RequireAdminOnStartup { get; set; }
         public bool? PayloadOnboardingDismissed { get; set; }
         public string SelectedIconName { get; set; }
@@ -32,11 +33,11 @@ namespace TalosLauncher.Core.Services
 
     public static class SettingsService
     {
-        public static AppSettingsDto GetSettings(bool isElevated)
-        {
-            var cfg = ConfigHelper.Load();
-            var prefs = TalosUiPreferences.Load();
+        public static AppSettingsDto GetSettings(bool isElevated) =>
+            GetSettings(isElevated, ConfigHelper.Load(), TalosUiPreferences.Load());
 
+        internal static AppSettingsDto GetSettings(bool isElevated, AppConfig cfg, TalosUiPreferencesData prefs)
+        {
             var lang = !string.IsNullOrWhiteSpace(cfg.Language)
                 ? cfg.Language
                 : AntdUI.Localization.CurrentLanguage;
@@ -56,6 +57,7 @@ namespace TalosLauncher.Core.Services
                 UseHardLink = cfg.UseHardLink,
                 AccentMode = prefs.AccentMode ?? "game",
                 EnableVideoBackground = prefs.EnableVideoBackground,
+                LowResourceMode = prefs.LowResourceMode,
                 RequireAdminOnStartup = prefs.RequireAdminOnStartup,
                 PayloadOnboardingDismissed = prefs.PayloadOnboardingDismissed,
                 CustomVideoBgPaths = new Dictionary<string, string>(
@@ -73,15 +75,19 @@ namespace TalosLauncher.Core.Services
         public static AppSettingsDto UpdateSettings(UpdateSettingsRequest req, bool isElevated)
         {
             req ??= new UpdateSettingsRequest();
-            string updatedLanguage = null;
+            // Do not rewrite config.json (and its durable backup) for a visual preference.
+            var updateConfig = req.Language != null || req.CloseAfterLaunch.HasValue ||
+                req.HideToTrayOnLaunch.HasValue || req.ShowTrayIcon.HasValue ||
+                req.MinimizeToTray.HasValue || req.CheckGameUpdates.HasValue ||
+                req.ArchiveLauncherImages.HasValue || req.HideToolSidebar.HasValue ||
+                req.ShowGameData.HasValue || req.GameDataExpanded.HasValue || req.UseHardLink.HasValue;
+            var updatePreferences = !string.IsNullOrWhiteSpace(req.AccentMode) ||
+                req.EnableVideoBackground.HasValue || req.LowResourceMode.HasValue || req.RequireAdminOnStartup.HasValue ||
+                req.PayloadOnboardingDismissed.HasValue || req.SelectedIconName != null;
 
-            ConfigHelper.Update(cfg =>
+            var config = updateConfig ? ConfigHelper.Update(cfg =>
             {
-                if (req.Language != null)
-                {
-                    cfg.Language = req.Language.Trim();
-                    updatedLanguage = cfg.Language;
-                }
+                if (req.Language != null) cfg.Language = req.Language.Trim();
                 if (req.CloseAfterLaunch.HasValue) cfg.CloseAfterLaunch = req.CloseAfterLaunch.Value;
                 if (req.HideToTrayOnLaunch.HasValue) cfg.HideToTrayOnLaunch = req.HideToTrayOnLaunch.Value;
                 if (req.ShowTrayIcon.HasValue) cfg.ShowTrayIcon = req.ShowTrayIcon.Value;
@@ -92,26 +98,28 @@ namespace TalosLauncher.Core.Services
                 if (req.ShowGameData.HasValue) cfg.ShowGameData = req.ShowGameData.Value;
                 if (req.GameDataExpanded.HasValue) cfg.GameDataExpanded = req.GameDataExpanded.Value;
                 if (req.UseHardLink.HasValue) cfg.UseHardLink = req.UseHardLink.Value;
-            });
+            }) : ConfigHelper.Load();
 
-            if (updatedLanguage != null)
-                CoreBootstrap.SetLanguage(updatedLanguage);
+            if (req.Language != null)
+                CoreBootstrap.SetLanguage(config.Language);
 
-            TalosUiPreferences.Update(prefs =>
+            var preferences = updatePreferences ? TalosUiPreferences.Update(prefs =>
             {
                 if (!string.IsNullOrWhiteSpace(req.AccentMode))
                     prefs.AccentMode = req.AccentMode.Trim();
                 if (req.EnableVideoBackground.HasValue)
                     prefs.EnableVideoBackground = req.EnableVideoBackground.Value;
+                if (req.LowResourceMode.HasValue)
+                    prefs.LowResourceMode = req.LowResourceMode.Value;
                 if (req.RequireAdminOnStartup.HasValue)
                     prefs.RequireAdminOnStartup = req.RequireAdminOnStartup.Value;
                 if (req.PayloadOnboardingDismissed.HasValue)
                     prefs.PayloadOnboardingDismissed = req.PayloadOnboardingDismissed.Value;
                 if (req.SelectedIconName != null)
                     prefs.SelectedIconName = req.SelectedIconName.Trim();
-            });
+            }) : TalosUiPreferences.Load();
 
-            return GetSettings(isElevated);
+            return GetSettings(isElevated, config, preferences);
         }
 
         public static string SetCustomVideoBackground(string iconName, string sourceFilePath)
@@ -122,8 +130,10 @@ namespace TalosLauncher.Core.Services
                 throw new ArgumentException("无效的游戏渠道标识。", nameof(iconName));
 
             string resultPath = "";
-            if (!string.IsNullOrWhiteSpace(sourceFilePath) && File.Exists(sourceFilePath))
+            if (!string.IsNullOrWhiteSpace(sourceFilePath))
             {
+                if (!File.Exists(sourceFilePath))
+                    throw new FileNotFoundException("找不到所选背景视频，原有背景已保留。", sourceFilePath);
                 Directory.CreateDirectory(LauncherPaths.CustomMediaDir);
                 var ext = Path.GetExtension(sourceFilePath).ToLowerInvariant();
                 if (ext is not (".mp4" or ".webm"))
@@ -166,14 +176,7 @@ namespace TalosLauncher.Core.Services
             return resultPath;
         }
 
-        public static string GetLogsText(int maxLines = 400)
-        {
-            var all = LogHelper.GetAll() ?? "";
-            if (string.IsNullOrEmpty(all)) return "";
-            var lines = all.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-            if (lines.Length <= maxLines) return all;
-            return string.Join(Environment.NewLine, lines.Skip(lines.Length - maxLines));
-        }
+        public static string GetLogsText(int maxLines = 400) => LogHelper.GetRecent(maxLines);
 
         public static void OpenInExplorer(string targetPath, bool createIfMissing = false)
         {

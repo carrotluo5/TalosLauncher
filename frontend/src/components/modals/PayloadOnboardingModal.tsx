@@ -8,8 +8,9 @@ import {
 } from 'lucide-react';
 import { rpc } from '../../bridge/client';
 import type { ServerPayloadInfoDto } from '../../bridge/types';
-import { useLauncherStore } from '../../store/useLauncherStore';
+import { hasAutomaticPayloadUpdate, useLauncherStore } from '../../store/useLauncherStore';
 import { formatBytes } from '../../utils/format';
+import { isPayloadReady, payloadProgressText, summarizePayloadUpdate } from '../../utils/payloadUpdates';
 import { ModalShell } from './ModalShell';
 
 function getPayloadSizeHint(p: ServerPayloadInfoDto): string {
@@ -22,6 +23,7 @@ export function PayloadOnboardingModal() {
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
   const payloads = useLauncherStore((s) => s.payloads);
   const payloadProgress = useLauncherStore((s) => s.payloadProgress);
+  const payloadUpdating = useLauncherStore((s) => s.payloadUpdating);
   const migration = useLauncherStore((s) => s.migration);
   const updatePayloads = useLauncherStore((s) => s.updatePayloads);
   const cancelPayloads = useLauncherStore((s) => s.cancelPayloads);
@@ -59,7 +61,10 @@ export function PayloadOnboardingModal() {
       .filter((p) => p.family === activeFamily)
       .map((p) => p.iconName);
   });
-  const [downloading, setDownloading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const automatic = useLauncherStore(hasAutomaticPayloadUpdate);
+  const downloading = busy || payloadUpdating || automatic;
+  const showError = (err: unknown) => pushToast('error', err instanceof Error ? err.message : String(err));
 
   const toggleIcon = (iconName: string) => {
     if (downloading) return;
@@ -81,44 +86,47 @@ export function PayloadOnboardingModal() {
 
   const handleImportFromDir = async () => {
     if (downloading) return;
-    const picked = await rpc<string | null>('dialog.pickFolder', {
-      title: '选择包含 ArkOfficial / EndOfficial / EndSteam 等的 load 目录',
-      initialDirectory: migration?.detectedLoadPath || undefined,
-    });
-    if (!picked) return;
+    setBusy(true);
     try {
+      const picked = await rpc<string | null>('dialog.pickFolder', {
+        title: '选择包含 ArkOfficial / EndOfficial / EndSteam 等的 load 目录',
+        initialDirectory: migration?.detectedLoadPath || undefined,
+      });
+      if (!picked) return;
       const count = await importPayloadsFromDir(picked);
       if (count > 0) {
         await updateSettings({ payloadOnboardingDismissed: true });
         closeModal();
       }
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      showError(err);
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleDownloadSelected = async () => {
     if (selectedIcons.length === 0 || downloading) return;
-    setDownloading(true);
+    setBusy(true);
     try {
-      const updated = await updatePayloads(selectedIcons, false);
-      const readyCount = updated.filter(
-        (p) => selectedIcons.includes(p.iconName) && p.directoryExists,
-      ).length;
-      if (readyCount > 0) {
-        await updateSettings({ payloadOnboardingDismissed: true });
-        pushToast(
-          'success',
-          `已准备 ${readyCount} 个区服的切服资源，可随时在设置中增补或更新。`,
-        );
-        closeModal();
-      } else {
-        pushToast('warn', '未能成功下载所选切服资源，请检查网络后重试。');
+      const batch = await updatePayloads(selectedIcons, false);
+      const summary = summarizePayloadUpdate(batch);
+      if (summary.failed.length || summary.cancelled.length) {
+        setSelectedIcons(summary.failed.length ? summary.failed : summary.cancelled);
+        pushToast(summary.kind, summary.message);
+        return;
       }
+      if (!selectedIcons.every((icon) => isPayloadReady(batch, icon))) {
+        pushToast('warn', '未找到全部所选切服资源，请重试或从本地目录导入。');
+        return;
+      }
+      await updateSettings({ payloadOnboardingDismissed: true });
+      pushToast(summary.kind, summary.message);
+      closeModal();
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
-      setDownloading(false);
+      setBusy(false);
     }
   };
 
@@ -134,7 +142,7 @@ export function PayloadOnboardingModal() {
           {items.map((item) => {
             const checked = selectedIcons.includes(item.iconName);
             const prog = payloadProgress[item.iconName];
-            const active = prog && !prog.done;
+            const progressText = payloadProgressText(prog);
             return (
               <button
                 key={item.iconName}
@@ -161,10 +169,11 @@ export function PayloadOnboardingModal() {
                     <div className="truncate text-xs font-semibold text-white">
                       {item.displayNameZh}
                     </div>
-                    <div className="mt-0.5 truncate font-mono-tech text-[10px] text-zinc-400">
-                      {active
-                        ? `${prog.stage} ${prog.currentFile}`
-                        : `load\\${item.payloadDirectoryName}`}
+                    <div
+                      title={progressText || undefined}
+                      className={`mt-0.5 truncate font-mono-tech text-[10px] ${prog?.failed ? 'text-red-300' : 'text-zinc-400'}`}
+                    >
+                      {progressText || (item.directoryExists ? '已就绪' : `load\\${item.payloadDirectoryName}`)}
                     </div>
                   </div>
                 </div>
@@ -185,7 +194,7 @@ export function PayloadOnboardingModal() {
       subtitle="安装包未内置切服资源（仅玩单一区服可直接跳过；同目录切换多服请勾选目标区服直连官方拉取）"
       widthClass="w-[640px]"
       onClose={() => {
-        if (!downloading) void dismissPayloadOnboarding();
+        if (!downloading) void dismissPayloadOnboarding().catch(showError);
       }}
       footer={
         <>
@@ -193,7 +202,7 @@ export function PayloadOnboardingModal() {
             type="button"
             data-testid="payload-onboarding-dismiss"
             disabled={downloading}
-            onClick={() => void dismissPayloadOnboarding()}
+            onClick={() => void dismissPayloadOnboarding().catch(showError)}
             className="rounded-xl border border-white/12 px-4 py-2 text-xs text-zinc-300 transition hover:bg-white/10 disabled:opacity-45"
           >
             仅玩单服，暂不下载
@@ -208,7 +217,7 @@ export function PayloadOnboardingModal() {
             <FolderOpen className="h-3.5 w-3.5" />
             <span>从本地目录导入</span>
           </button>
-          {downloading ? (
+          {payloadUpdating ? (
             <button
               type="button"
               onClick={() => void cancelPayloads()}
@@ -221,7 +230,7 @@ export function PayloadOnboardingModal() {
             <button
               type="button"
               data-testid="payload-onboarding-download"
-              disabled={selectedIcons.length === 0}
+              disabled={busy || selectedIcons.length === 0}
               onClick={() => void handleDownloadSelected()}
               className="flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold transition hover:brightness-110 disabled:opacity-45"
               style={{
@@ -230,7 +239,11 @@ export function PayloadOnboardingModal() {
               }}
             >
               <CloudDownload className="h-3.5 w-3.5" />
-              <span>下载所选资源 ({selectedIcons.length})</span>
+              <span>
+                {selectedIcons.length > 0 && selectedIcons.every((icon) => payloadProgress[icon]?.failed)
+                  ? '重试失败项'
+                  : '下载所选资源'} ({selectedIcons.length})
+              </span>
             </button>
           )}
         </>

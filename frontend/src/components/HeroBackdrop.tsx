@@ -1,49 +1,38 @@
+import { useEffect, useRef } from 'react';
+import { useFrostSource } from './StageFrost';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 interface HeroBackdropProps {
-  variant?: 'stage' | 'acrylic';
+  lowResource?: boolean;
 }
 
-export function HeroBackdrop({ variant = 'stage' }: HeroBackdropProps) {
+export function HeroBackdrop({ lowResource = false }: HeroBackdropProps) {
   const games = useLauncherStore((s) => s.games);
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
-  const media = useLauncherStore((s) => s.media);
+  const activeMedia = useLauncherStore((s) => s.media[s.selectedIconName]);
+  const videoEnabled = useLauncherStore((s) => s.settings?.enableVideoBackground);
 
   const activeGame = games.find((g) => g.iconName === selectedIconName);
-  const activeMedia = media[selectedIconName];
 
   const coverUrl =
     activeMedia?.coverUrl || activeGame?.fallbackCoverUrl || '';
-  const showVideo =
-    variant === 'stage' &&
-    Boolean(activeMedia?.isVideoEnabled) &&
-    Boolean(activeMedia?.customVideoUrl);
+  const videoUrl = !lowResource && videoEnabled && activeMedia?.isVideoEnabled
+    ? activeMedia.customVideoUrl : '';
+  const stage = useFrostSource(coverUrl, videoUrl, lowResource);
+  const video = useRef<HTMLVideoElement>(null);
+  const covered = useLauncherStore((s) => Boolean(s.modal));
 
-  if (variant === 'acrylic') {
-    return (
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#18171a]">
-        <AnimatePresence mode="sync">
-          {coverUrl && (
-            <motion.img
-              key={`acrylic_${coverUrl}`}
-              src={coverUrl}
-              alt=""
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
-              className="absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl saturate-125 brightness-95"
-            />
-          )}
-        </AnimatePresence>
-        <div className="absolute inset-0 bg-white/[0.10] backdrop-blur-2xl" />
-      </div>
-    );
-  }
+  // Keep the last frame under a dialog instead of continuously blurring a playing video.
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    if (covered) element.pause();
+    else void element.play().catch(() => {});
+  }, [videoUrl, covered]);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#1C1D22]">
+    <div ref={stage} className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#1C1D22]">
       <AnimatePresence mode="sync">
         {coverUrl && (
           <motion.img
@@ -59,11 +48,11 @@ export function HeroBackdrop({ variant = 'stage' }: HeroBackdropProps) {
         )}
       </AnimatePresence>
 
-      {showVideo && activeMedia?.customVideoUrl && (
+      {videoUrl && (
         <video
-          key={activeMedia.customVideoUrl}
-          src={activeMedia.customVideoUrl}
-          autoPlay
+          ref={video}
+          key={videoUrl}
+          src={videoUrl}
           loop
           muted
           playsInline

@@ -188,8 +188,22 @@ export interface ServerPayloadInfoDto {
   isCurrentVersion: boolean;
 }
 
+export interface PayloadIntegrityDto {
+  iconName: string;
+  status: 'verified' | 'partial' | 'missing' | 'corrupt' | 'warning';
+  message: string;
+  version: string;
+  checkedFiles: number;
+}
+
+export interface PayloadUpdateBatchDto {
+  profiles: ServerPayloadInfoDto[];
+  results: PayloadProgressEvent[];
+}
+
 export interface PayloadProgressEvent {
   iconName: string;
+  automatic?: boolean;
   stage: string;
   version: string;
   currentFile: string;
@@ -239,6 +253,7 @@ export interface AppSettingsDto {
   language: string;
   closeAfterLaunch: boolean;
   hideToTrayOnLaunch: boolean;
+  lowResourceMode: boolean;
   showTrayIcon: boolean;
   minimizeToTray: boolean;
   checkGameUpdates: boolean;
@@ -351,7 +366,15 @@ export interface WindowStateDto {
   isElevated: boolean;
 }
 
+export interface SelectedGameData {
+  status?: GameStatusDto | null;
+  media?: GameMediaDto | null;
+  dashboard?: GameDashboardDto | null;
+  accounts?: AccountStateDto | null;
+}
+
 export interface BootStateDto {
+  selectedGameData?: SelectedGameData | null;
   settings: AppSettingsDto;
   games: GameItemDto[];
   channels: GameChannelDto[];

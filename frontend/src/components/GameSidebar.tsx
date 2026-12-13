@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGrid, Trash2 } from 'lucide-react';
+import { FrostLayer } from './StageFrost';
 import { isWebView2, rpc } from '../bridge/client';
 import { useLauncherStore } from '../store/useLauncherStore';
 import { getChannelShortTag } from '../utils/format';
@@ -14,6 +15,7 @@ export function GameSidebar() {
   const windowState = useLauncherStore((s) => s.windowState);
   const selectGame = useLauncherStore((s) => s.selectGame);
   const openModal = useLauncherStore((s) => s.openModal);
+  const covered = useLauncherStore((s) => Boolean(s.modal));
   const removeGame = useLauncherStore((s) => s.removeGame);
 
   const [contextMenu, setContextMenu] = useState<{
@@ -22,14 +24,19 @@ export function GameSidebar() {
     y: number;
   } | null>(null);
 
+  // The menu is portaled outside the inert surface. Also dismiss it on tray commands.
+  useLayoutEffect(() => {
+    if (covered) setContextMenu(null);
+  }, [covered]);
+
   return (
     <>
-      {/* Left Independent Island: rounded-[16px] matching 28px outer - 12px padding concentric geometry */}
-      <aside className="relative z-20 flex h-full w-[94px] shrink-0 flex-col items-center rounded-[16px] bg-[#18171A]/92 py-4 shadow-[0_4px_20px_rgba(0,0,0,0.24)] backdrop-blur-xl">
+      {/* Left Independent Island: rounded-[16px] wrapper owns backdrop so modal blur stays crisp */}
+      <aside className="relative z-20 flex h-full w-[94px] shrink-0 flex-col items-center py-4">
         {/* Top Talos planet emblem (drag handle) */}
         <div
           className="relative flex w-full cursor-default items-center justify-center pb-2"
-          title={`TalosLauncher v${settings?.appVersion ?? '0.2.3'}${windowState.isElevated ? ' (管理员)' : ''}`}
+          title={`TalosLauncher v${settings?.appVersion || __TALOS_VERSION__}${windowState.isElevated ? ' (管理员)' : ''}`}
           onMouseDown={(e) => {
             if (e.button === 0) void rpc('window.startDrag');
           }}
@@ -160,13 +167,14 @@ export function GameSidebar() {
           >
             <div
               data-testid="sidebar-context-menu"
-              className="fixed min-w-[152px] rounded-[14px] border border-white/10 bg-[#1D1E24]/95 p-1.5 shadow-2xl backdrop-blur-xl"
+              className="fixed min-w-[152px] rounded-[14px] border border-white/10 hg-popover p-1.5"
               style={{
                 left: isWebView2() ? 122 : 134,
                 top: Math.min(Math.max(contextMenu.y, 20), 560),
               }}
               onClick={(e) => e.stopPropagation()}
             >
+              <FrostLayer />
               <button
                 type="button"
                 onClick={() => {

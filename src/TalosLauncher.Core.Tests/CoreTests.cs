@@ -24,13 +24,22 @@ namespace TalosLauncher.Core.Tests
     public class CoreTests
     {
         [Fact]
-        public void ModuleInitializer_IsolatesConfigDirToTalosLauncher()
+        public void DefaultConfigDirectory_IsTalosLauncher()
         {
-            var expected = Path.GetFullPath(LauncherPaths.DefaultConfigDir);
-            var actual = Path.GetFullPath(ConfigHelper.ConfigDir);
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            Assert.Equal(Path.Combine(localAppData, "TalosLauncher"), TestDataDirectory.ProductConfigDir);
+        }
 
-            Assert.Equal(expected, actual, ignoreCase: true);
-            Assert.DoesNotContain("XelLauncher", actual, StringComparison.OrdinalIgnoreCase);
+        [Fact]
+        public void ModuleInitializer_IsolatesConfigAndLegacyDataInTestDirectory()
+        {
+            var expected = Path.Combine(TestDataDirectory.Root, "TalosLauncher");
+            Assert.Equal(expected, LauncherPaths.DefaultConfigDir);
+            Assert.Equal(expected, ConfigHelper.ConfigDir, ignoreCase: true);
+            Assert.Equal(Path.Combine(expected, "config.json"), ConfigHelper.ConfigFile, ignoreCase: true);
+            Assert.Equal(Path.Combine(expected, "talos-ui.json"), LauncherPaths.TalosUiPrefsFile);
+            Assert.Equal(Path.Combine(TestDataDirectory.Root, "XelLauncher"), LauncherPaths.LegacyXelConfigDir);
+            Assert.Equal(Path.Combine(TestDataDirectory.Root, "logs"), LauncherPaths.LogsDir);
         }
 
         [Fact]
@@ -102,18 +111,25 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void XelMigrationService_DetectsLegacyInstallationWithoutMutatingIt()
         {
-            var legacyCfg = Path.Combine(LauncherPaths.LegacyXelConfigDir, "config.json");
-            DateTime? beforeWrite = File.Exists(legacyCfg)
-                ? File.GetLastWriteTimeUtc(legacyCfg)
-                : null;
-
-            var detection = XelMigrationService.DetectLegacyInstallation();
-            Assert.NotNull(detection);
-
-            if (beforeWrite.HasValue)
+            var legacyCfg = Path.Combine(TestDataDirectory.Root, "XelLauncher", "config.json");
+            const string legacy = """{"Games":[{"IconName":"Arknights"}]}""";
+            Directory.CreateDirectory(Path.GetDirectoryName(legacyCfg));
+            File.WriteAllText(legacyCfg, legacy);
+            try
             {
+                var beforeWrite = File.GetLastWriteTimeUtc(legacyCfg);
+                var detection = XelMigrationService.DetectLegacyInstallation(new TalosUiPreferencesData(), () => "");
+
                 Assert.True(detection.ConfigExists);
-                Assert.Equal(beforeWrite.Value, File.GetLastWriteTimeUtc(legacyCfg));
+                Assert.Equal(legacyCfg, detection.ConfigPath);
+                Assert.Equal(1, detection.ConfiguredGamesCount);
+                Assert.True(detection.ShouldPromptImport);
+                Assert.Equal(legacy, File.ReadAllText(legacyCfg));
+                Assert.Equal(beforeWrite, File.GetLastWriteTimeUtc(legacyCfg));
+            }
+            finally
+            {
+                File.Delete(legacyCfg);
             }
         }
 
@@ -228,7 +244,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void GameLifecycleService_ClearDownloadCacheRemovesPluginDownloadsAndLegacyDiffs()
         {
-            var tempRoot = Path.Combine(AppContext.BaseDirectory, "talos-cache-test-" + Guid.NewGuid().ToString("N"));
+            var tempRoot = Path.Combine(TestDataDirectory.Root, "talos-cache-test-" + Guid.NewGuid().ToString("N"));
             var pluginDownloads = Path.Combine(tempRoot, "_Hi3_Hg", "downloads");
             var pluginDeltaTemp = Path.Combine(tempRoot, "_Hi3_Hg", "delta-temp");
             var pluginApplyStage = Path.Combine(tempRoot, "_Hi3_Hg", "apply-stage");
@@ -276,7 +292,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void GameLifecycleService_ResetPreloadCompletionForEveryChannelSharingTheInstall()
         {
-            var installPath = Path.Combine(Path.GetTempPath(), "talos-test-install");
+            var installPath = Path.Combine(TestDataDirectory.Root, "talos-test-install");
             var official = new CachedGameStatus
             {
                 InstallPath = installPath,
@@ -311,7 +327,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void ActiveGameUpdate_ClosesThePauseWindowWhenTheTaskFinishes()
         {
-            var installPath = Path.Combine(Path.GetTempPath(), "talos-test-install");
+            var installPath = Path.Combine(TestDataDirectory.Root, "talos-test-install");
             var finished = new ActiveGameUpdate("Endfield", "Endfield", installPath, null);
             finished.Report(InstallProgressState.Download, 50, 100);
             Assert.True(finished.CanPause);
@@ -329,7 +345,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void ImageSharpCompatShim_DecodesEncodesPngWebpAndComputesPixelRows()
         {
-            var tempRoot = Path.Combine(Path.GetTempPath(), "talos-img-test-" + Guid.NewGuid().ToString("N"));
+            var tempRoot = Path.Combine(TestDataDirectory.Root, "talos-img-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempRoot);
             var srcPng = Path.Combine(tempRoot, "src.png");
             var outPng = Path.Combine(tempRoot, "out.png");
@@ -470,7 +486,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public async Task GameStop_RejectsSharedPeerAndLeavesSameNamedProcessAtAnotherPathRunning()
         {
-            var temp = Path.Combine(Path.GetTempPath(), "talos-stop-" + Guid.NewGuid().ToString("N"));
+            var temp = Path.Combine(TestDataDirectory.Root, "talos-stop-" + Guid.NewGuid().ToString("N"));
             var targetPath = Path.Combine(temp, "target");
             var otherPath = Path.Combine(temp, "other");
             var official = GameChannelCatalog.Get("Arknights");
@@ -508,13 +524,26 @@ namespace TalosLauncher.Core.Tests
                     foreach (var fixture in new[] { target, other })
                     {
                         if (!fixture.HasExited) fixture.Kill();
-                        fixture.WaitForExit(5000);
+                        Assert.True(fixture.WaitForExit(5000), "The game process fixture did not exit.");
                     }
                 }
             }
             finally
             {
-                Directory.Delete(temp, recursive: true);
+                // Windows can briefly keep the executable mapped even after the
+                // process has signalled exit. Retry only this fixture's directory.
+                for (var attempt = 0; Directory.Exists(temp); attempt++)
+                {
+                    try
+                    {
+                        Directory.Delete(temp, recursive: true);
+                        break;
+                    }
+                    catch (Exception ex) when (attempt < 6 && ex is IOException or UnauthorizedAccessException)
+                    {
+                        await Task.Delay(25 << attempt);
+                    }
+                }
             }
         }
 
@@ -565,7 +594,7 @@ namespace TalosLauncher.Core.Tests
             {
                 Mode = SharedRootMode.Shared,
                 GameId = "Endfield",
-                RootPath = @"D:\Games\Endfield",
+                RootPath = Path.Combine(TestDataDirectory.Root, "Games", "Endfield"),
                 Base = officialBase,
                 Target = bilibiliTarget
             };
@@ -587,7 +616,7 @@ namespace TalosLauncher.Core.Tests
             {
                 Mode = SharedRootMode.Shared,
                 GameId = "Endfield",
-                RootPath = @"D:\Games\Endfield",
+                RootPath = Path.Combine(TestDataDirectory.Root, "Games", "Endfield"),
                 Base = officialBase,
                 Target = steamTarget
             };
@@ -616,7 +645,7 @@ namespace TalosLauncher.Core.Tests
             {
                 Mode = SharedRootMode.Independent,
                 GameId = "Endfield",
-                RootPath = @"D:\Games\EndfieldBili",
+                RootPath = Path.Combine(TestDataDirectory.Root, "Games", "EndfieldBili"),
                 Target = bilibili
             };
             GameLifecycleService.EnsurePayloadReadyForSwitch(
@@ -627,7 +656,7 @@ namespace TalosLauncher.Core.Tests
             {
                 Mode = SharedRootMode.Shared,
                 GameId = "Endfield",
-                RootPath = @"D:\Games\Endfield",
+                RootPath = Path.Combine(TestDataDirectory.Root, "Games", "Endfield"),
                 Base = official,
                 Target = official
             };
@@ -639,7 +668,7 @@ namespace TalosLauncher.Core.Tests
             {
                 Mode = SharedRootMode.Shared,
                 GameId = "Endfield",
-                RootPath = @"D:\Games\Endfield",
+                RootPath = Path.Combine(TestDataDirectory.Root, "Games", "Endfield"),
                 Base = official,
                 Target = bilibili
             };
@@ -848,7 +877,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void GamePlaytime_SaveAndLoad_MaintainsBackupAndRecoversFromCorruptPrimary()
         {
-            var tempDir = Path.Combine(Path.GetTempPath(), $"TalosPlaytimeTest-{Guid.NewGuid():N}");
+            var tempDir = Path.Combine(TestDataDirectory.Root, $"TalosPlaytimeTest-{Guid.NewGuid():N}");
             var primaryPath = Path.Combine(tempDir, "playtime.json");
             var backupPath = GamePlaytime.GetBackupPath(primaryPath);
 

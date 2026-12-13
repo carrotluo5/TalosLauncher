@@ -10,9 +10,10 @@ namespace TalosLauncher.Core.Services
 {
     public static class GameCatalogService
     {
-        public static List<GameChannelDto> ListAvailableChannels()
+        public static List<GameChannelDto> ListAvailableChannels() => ListAvailableChannels(ConfigHelper.Load());
+
+        internal static List<GameChannelDto> ListAvailableChannels(AppConfig cfg)
         {
-            var cfg = ConfigHelper.Load();
             var configured = cfg.Games ?? new List<GameEntry>();
 
             return GameChannelCatalog.Channels
@@ -34,16 +35,17 @@ namespace TalosLauncher.Core.Services
                     SupportsGameManagement = ch.SupportsGameManagement,
                     SupportsAccountSwitch = ch.SupportsAccountSwitch,
                     SupportsPayloadUpdate = ServerPayloadUpdater.IsUpdateSupported(ch.IconName),
-                    IsConfigured = configured.Exists(g => ch.Matches(g.IconName)),
+                    IsConfigured = configured.Exists(g => g != null && ch.Matches(g.IconName)),
                     IsAvailable = ch.IsAvailable
                 })
                 .ToList();
         }
 
-        public static List<GameItemDto> ListConfiguredGames()
+        public static List<GameItemDto> ListConfiguredGames() =>
+            ListConfiguredGames(ConfigHelper.Load(), TalosUiPreferences.Load());
+
+        internal static List<GameItemDto> ListConfiguredGames(AppConfig cfg, TalosUiPreferencesData prefs)
         {
-            var cfg = ConfigHelper.Load();
-            var prefs = TalosUiPreferences.Load();
             var games = cfg.Games ?? new List<GameEntry>();
             var list = new List<GameItemDto>(games.Count);
 
@@ -153,6 +155,7 @@ namespace TalosLauncher.Core.Services
                 cfg.Games.RemoveAll(g => string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
                 cfg.GameStatusCache.Remove(iconName);
             });
+            GameStatusService.ForgetChannel(iconName);
         }
 
         public static void ReorderGames(IReadOnlyList<string> orderedIconNames)

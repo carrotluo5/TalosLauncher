@@ -28,10 +28,21 @@ namespace TalosLauncher.Core.Services
         private static Func<string> _selectedIconProvider;
 
         public static event Action<GameStatusDto> StatusChanged;
+        internal static event Action GameActivityChanged;
+        internal static bool AnyGameRunning => StatusCache.Any(entry => entry.Value.IsRunning);
+
+        internal static void ForgetChannel(string iconName)
+        {
+            lock (StatusPublishLock)
+            {
+                if (StatusCache.TryRemove(iconName, out var previous) && previous.IsRunning)
+                    GameActivityChanged?.Invoke();
+            }
+        }
 
         public static GameStatusDto GetCachedStatus(string iconName) => GetCachedStatus(iconName, ConfigHelper.Load());
 
-        private static GameStatusDto GetCachedStatus(string iconName, AppConfig cfg)
+        internal static GameStatusDto GetCachedStatus(string iconName, AppConfig cfg)
         {
             var channel = GameChannelCatalog.Get(iconName);
             var canonical = channel?.IconName ?? iconName;
@@ -127,7 +138,7 @@ namespace TalosLauncher.Core.Services
 
             if (string.IsNullOrWhiteSpace(path))
             {
-                var emptyDto = GetCachedStatus(canonical);
+                var emptyDto = GetCachedStatus(canonical, cfg);
                 return Publish(emptyDto);
             }
 
@@ -274,6 +285,7 @@ namespace TalosLauncher.Core.Services
 
         public static void StopMonitor()
         {
+            _selectedIconProvider = null;
             _monitorCts?.Cancel();
             _monitorCts?.Dispose();
             _monitorCts = null;
@@ -420,7 +432,7 @@ namespace TalosLauncher.Core.Services
                         var hadRunning = StatusCache.TryGetValue(canonical, out var prev) && prev.IsRunning;
 
                         if (!isSelected && !hadRunning) continue;
-                        if (string.IsNullOrWhiteSpace(entry.RootPath)) continue;
+                        if (!hadRunning && string.IsNullOrWhiteSpace(entry.RootPath)) continue;
 
                         var next = GetCachedStatus(canonical, cfg);
                         if (prev == null || prev.IsRunning != next.IsRunning || prev.CanStop != next.CanStop ||
@@ -568,8 +580,11 @@ namespace TalosLauncher.Core.Services
                         IsPreloadCompletedForPath(cfg.GameStatusCache.Values, dto.InstallPath, dto.PreloadVersion);
                 }
                 ApplyLiveOperationState(dto);
+                var wasRunning = StatusCache.TryGetValue(dto.IconName, out var previous) && previous.IsRunning;
                 StatusCache[dto.IconName] = dto;
                 StatusChanged?.Invoke(dto);
+                if (wasRunning != dto.IsRunning)
+                    GameActivityChanged?.Invoke();
                 return dto;
             }
         }

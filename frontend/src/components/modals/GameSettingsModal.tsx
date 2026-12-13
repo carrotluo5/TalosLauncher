@@ -13,7 +13,7 @@ export function GameSettingsModal() {
   const startRepair = useLauncherStore((s) => s.startRepair);
   const clearCache = useLauncherStore((s) => s.clearCache);
   const removeGame = useLauncherStore((s) => s.removeGame);
-  const refreshMedia = useLauncherStore((s) => s.refreshMedia);
+  const setCustomVideo = useLauncherStore((s) => s.setCustomVideo);
   const pushToast = useLauncherStore((s) => s.pushToast);
   const closeModal = useLauncherStore((s) => s.closeModal);
 
@@ -32,6 +32,7 @@ export function GameSettingsModal() {
     game?.independentChannelClient ?? false,
   );
   const [saving, setSaving] = useState(false);
+  const [videoBusy, setVideoBusy] = useState(false);
 
   if (!game) return null;
 
@@ -42,34 +43,26 @@ export function GameSettingsModal() {
     const picked = await rpc<string | null>('dialog.pickFolder', {
       title: `选择 ${game.displayName} 游戏根目录`,
       initialDirectory: rootPath || undefined,
-    });
+    }).catch((error) => pushToast('error', error instanceof Error ? error.message : String(error)));
     if (picked) setRootPath(picked);
   };
 
-  const handlePickVideo = async () => {
-    const picked = await rpc<string | null>('dialog.pickVideoFile', {
-      title: `选择 ${game.displayName} 背景视频 (MP4 / WebM)`,
-    });
-    if (!picked) return;
-    await rpc('media.setCustomVideo', {
-      iconName: game.iconName,
-      filePath: picked,
-    });
-    await refreshMedia(game.iconName, false);
-    const updatedSettings = await rpc<typeof settings>('settings.get');
-    useLauncherStore.setState({ settings: updatedSettings });
-    pushToast('success', '已设置动态视频背景。');
-  };
-
-  const handleClearVideo = async () => {
-    await rpc('media.setCustomVideo', {
-      iconName: game.iconName,
-      filePath: '',
-    });
-    await refreshMedia(game.iconName, false);
-    const updatedSettings = await rpc<typeof settings>('settings.get');
-    useLauncherStore.setState({ settings: updatedSettings });
-    pushToast('info', '已清除自定义视频背景。');
+  const handleVideo = async (clear: boolean) => {
+    if (videoBusy) return;
+    setVideoBusy(true);
+    try {
+      const path = clear ? '' : await rpc<string | null>('dialog.pickVideoFile', {
+        title: `选择 ${game.displayName} 背景视频 (MP4 / WebM)`,
+      });
+      if (!clear && !path) return;
+      await setCustomVideo(game.iconName, path ?? '');
+      if (clear) pushToast('info', '已清除自定义视频背景。');
+      else pushToast('success', '已设置动态视频背景。');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setVideoBusy(false);
+    }
   };
 
   const handleSave = async () => {
@@ -217,7 +210,8 @@ export function GameSettingsModal() {
             {currentVideoPath && (
               <button
                 type="button"
-                onClick={() => void handleClearVideo()}
+                disabled={videoBusy}
+                onClick={() => void handleVideo(true)}
                 className="rounded-lg border border-white/12 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/10"
               >
                 清除
@@ -225,7 +219,8 @@ export function GameSettingsModal() {
             )}
             <button
               type="button"
-              onClick={() => void handlePickVideo()}
+              disabled={videoBusy}
+              onClick={() => void handleVideo(false)}
               className="rounded-lg border border-white/15 bg-white/8 px-3 py-1.5 text-xs text-white hover:bg-white/15"
             >
               选择视频

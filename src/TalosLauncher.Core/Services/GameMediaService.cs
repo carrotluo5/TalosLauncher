@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,9 +12,16 @@ namespace TalosLauncher.Core.Services
 {
     public static class GameMediaService
     {
+        private static readonly SemaphoreSlim BannerSlots = new(4, 4);
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> ChannelRefreshLocks =
+            new(StringComparer.OrdinalIgnoreCase);
+
         public static event Action<GameMediaDto> MediaUpdated;
 
-        public static GameMediaDto GetCachedMedia(string iconName)
+        public static GameMediaDto GetCachedMedia(string iconName) =>
+            GetCachedMedia(iconName, TalosUiPreferences.Load());
+
+        internal static GameMediaDto GetCachedMedia(string iconName, TalosUiPreferencesData prefs)
         {
             var channel = GameChannelCatalog.Get(iconName);
             var canonical = channel?.IconName ?? iconName;
@@ -22,13 +30,11 @@ namespace TalosLauncher.Core.Services
             var coverPath = GameCoverCache.GetCachedCoverPath(canonical);
             var coverUrl = ToCoverVirtualUrl(coverPath) ?? GameCatalogService.GetFallbackCoverUrl(family);
 
-            var prefs = TalosUiPreferences.Load();
             string videoUrl = "";
-            if (prefs.EnableVideoBackground &&
-                prefs.CustomVideoBgPaths != null &&
+            // Report asset availability independently of the live playback toggle.
+            if (prefs.CustomVideoBgPaths != null &&
                 prefs.CustomVideoBgPaths.TryGetValue(canonical, out var localVideoPath) &&
-                !string.IsNullOrWhiteSpace(localVideoPath) &&
-                File.Exists(localVideoPath))
+                !string.IsNullOrWhiteSpace(localVideoPath))
             {
                 videoUrl = ToMediaVirtualUrl(localVideoPath);
             }
@@ -84,14 +90,24 @@ namespace TalosLauncher.Core.Services
             if (channel?.SupportsGameManagement != true)
                 return GetCachedMedia(canonical);
 
-            var coverTask = RefreshCoverCoreAsync(canonical, force, ct);
-            var noticeTask = RefreshNoticeCoreAsync(canonical, ct);
+            // The cache uses predictable temporary names. A forced refresh must not
+            // overlap a previous refresh or its cleanup for the same channel.
+            var gate = ChannelRefreshLocks.GetOrAdd(canonical, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(
+                    RefreshCoverCoreAsync(canonical, force, ct),
+                    RefreshNoticeCoreAsync(canonical, ct)).ConfigureAwait(false);
 
-            await Task.WhenAll(coverTask, noticeTask).ConfigureAwait(false);
-
-            var dto = GetCachedMedia(canonical);
-            MediaUpdated?.Invoke(dto);
-            return dto;
+                var dto = GetCachedMedia(canonical);
+                MediaUpdated?.Invoke(dto);
+                return dto;
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
 
         private static async Task RefreshCoverCoreAsync(string iconName, bool force, CancellationToken ct)
@@ -147,12 +163,10 @@ namespace TalosLauncher.Core.Services
                     .Select(b => b.ImageUrl)
                     .ToList() ?? new List<string>();
 
-                foreach (var url in bannerUrls)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    await GameCoverCache.UpdateNoticeBannerAsync(iconName, url, ct).ConfigureAwait(false);
-                }
-
+                await CacheBannersAsync(bannerUrls,
+                    (url, token) => GameCoverCache.UpdateNoticeBannerAsync(iconName, url, token),
+                    () => MediaUpdated?.Invoke(GetCachedMedia(iconName)), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 GameCoverCache.CleanupNoticeBanners(iconName, bannerUrls);
             }
             catch (OperationCanceledException)
@@ -162,6 +176,28 @@ namespace TalosLauncher.Core.Services
             {
                 LogHelper.LogError(ex, $"GameMediaService.RefreshNoticeCoreAsync({iconName})");
             }
+        }
+
+        internal static Task CacheBannersAsync(IEnumerable<string> urls, Func<string, CancellationToken, Task> download,
+            Action firstReady, CancellationToken ct)
+        {
+            var unique = urls.Distinct(StringComparer.Ordinal).ToList();
+            // Schedule the visible slide first and publish it before the full set.
+            // The same four slots bound downloads across rapid channel switches.
+            return Task.WhenAll(unique.Select(async (url, index) =>
+            {
+                await BannerSlots.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await download(url, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    BannerSlots.Release();
+                }
+                if (index == 0 && unique.Count > 1 && !ct.IsCancellationRequested)
+                    firstReady();
+            }));
         }
 
         private static string ToCoverVirtualUrl(string fullPath)

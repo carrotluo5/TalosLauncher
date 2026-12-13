@@ -43,7 +43,7 @@ export function ToastStack() {
               initial={{ opacity: 0, y: -12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
-              className={`pointer-events-auto flex items-start gap-2.5 rounded-[14px] px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md ${toneClass}`}
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-[14px] px-4 py-2.5 text-xs shadow-2xl ${toneClass}`}
             >
               <Icon
                 className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`}

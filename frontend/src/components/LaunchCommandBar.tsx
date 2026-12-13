@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   ChevronDown,
   CloudDownload,
@@ -18,6 +19,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { FrostLayer } from './StageFrost';
 import { rpc } from '../bridge/client';
 import {
   canLaunchWithAccount,
@@ -213,7 +215,8 @@ export function LaunchCommandBar() {
     <div className="relative z-20 flex flex-col items-end gap-2.5">
       {/* Live download / repair telemetry card */}
       {(isDownloading || isPausing || isRepairing) && status && (
-        <div className="w-[340px] rounded-[14px] bg-[#18171a]/82 p-3.5 shadow-2xl backdrop-blur-md">
+        <div className="relative w-[340px] rounded-[14px] hg-popover p-3.5">
+          <FrostLayer />
           <div className="flex items-center justify-between text-xs">
             <span className="truncate font-medium text-zinc-100">
               {status.operationStage || (isRepairing ? '校验游戏中...' : isPausing ? '正在暂停下载...' : '下载中...')}
@@ -286,7 +289,8 @@ export function LaunchCommandBar() {
                     className="fixed inset-0 z-30"
                     onClick={() => setAccountOpen(false)}
                   />
-                  <div className="absolute bottom-full left-0 z-40 mb-2 w-56 rounded-[14px] bg-[#1D1E24]/96 p-1.5 shadow-2xl backdrop-blur-xl">
+                  <div className="absolute bottom-full left-0 z-40 mb-2 w-56 rounded-[14px] hg-popover p-1.5">
+                    <FrostLayer />
                     {launchAccounts.length === 0 ? (
                       <button
                         type="button"
@@ -397,7 +401,8 @@ export function LaunchCommandBar() {
                   className="fixed inset-0 z-30"
                   onClick={() => setMenuOpen(false)}
                 />
-                <div className="absolute bottom-full right-0 z-40 mb-3 w-52 rounded-[14px] bg-[#1D1E24]/96 p-1.5 shadow-2xl backdrop-blur-xl">
+                <div className="absolute bottom-full right-0 z-40 mb-3 w-52 rounded-[14px] hg-popover p-1.5">
+                  <FrostLayer />
                   <button
                     type="button"
                     onClick={() => {
@@ -408,6 +413,19 @@ export function LaunchCommandBar() {
                   >
                     <Settings2 className="h-4 w-4 text-zinc-400" />
                     <span>游戏设置与目录</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="playtime-menu"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      openModal('playtime');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10"
+                  >
+                    <BarChart3 className="h-4 w-4 text-zinc-400" />
+                    <span>游戏时长统计</span>
                   </button>
 
                   {game.supportsGameManagement && game.rootPath && (

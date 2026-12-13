@@ -32,14 +32,18 @@ WebView2 Runtime `158.x` `WebView2CompositionControl` falls back to opaque/black
 2. `ApplyIslandClip()` **permanently** clips WebView2 to the two `16px` rounded islands (`Rect(12, 12, 94, 716)` and `Rect(116, 12, 1152, 716)`). **Never** expand `WebView.Clip` over the `12px` glass bezel or `10px` divider — doing so causes Runtime 158 to render the bezel black during modal fade transitions. Because `WebView.Clip` never changes, all `ModalShell` dialogs (`widthClass <= 860px`) and right-click context menus (`left: 122px` in host) must fit cleanly inside the clipped islands.
 3. **Ghost `Chrome_WidgetWin_1` click-through guard**. WebView2 Runtime `158.x` composition mode creates an `alpha=0` layered helper window (`Chrome_WidgetWin_1`, `0x08280080`) without `WS_EX_TRANSPARENT` that would otherwise intercept desktop/widget mouse clicks beneath the launcher (upstream WebView2 issue `#5668`). `WebViewGhostWindowGuard` hooks `core.BrowserProcessId` via WinEvent and adds `WS_EX_TRANSPARENT` whenever `WebViewGhostWindowPolicy` matches that transparent ghost signature (and restores it if `bAlpha > 0`), while `MainWindow` collapses `WebView.Visibility` during tray-hide and minimize and disposes `WebView` on exit.
 
-### 1.3 Smooth Modal Close Transition (`ModalShell` + Native `OuterGlassDimmer`)
-To prevent a two-stage close flash between the outer glass bezel and inner islands:
-- `ModalShell.tsx` wraps `<motion.div data-testid="modal-backdrop">` (`bg-black/45`, `opacity: 0 <-> 1`, `0.2s` `cubic-bezier(0.22, 1, 0.36, 1)`) around the modal card.
-- `App.tsx` triggers `rpc('window.setOverlayMode', { active: Boolean(modal) })` immediately inside `useLayoutEffect([modal])`.
-- `MainWindow.xaml.cs` `SetOverlayMode(bool active)` runs a `200ms` `CubicEase` (`EaseOut`) `DoubleAnimation` (`HandoffBehavior.SnapshotAndReplace`) on `OuterGlassDimmer.Opacity` (`#73000000`, matching `bg-black/45`). The native bezel and gap fade over the same duration as `ModalShell` while the WebView clip remains fixed.
+### 1.3 Modal transitions across the native bezel and WebView2
+- `ModalHost` owns one shared `ModalBackdrop` for the lifetime of the overlay. The card and the backdrop are siblings so the card opacity is applied once. Changing dialogs keeps the backdrop in place. Keep the main surface inert while a dialog is open, and provide a close button when startup data or a module is unavailable.
+- `App.tsx` sends `window.setOverlayMode` in a layout effect when `Boolean(modal)` changes. The bridge applies this on the window dispatcher. WPF fades `OuterGlassDimmer` from its current opacity and ignores duplicate requests.
+- Both layers darken to 45% black over 200 ms. Use `CubicEase.EaseOut` in WPF and the equivalent `cubic-bezier(1/3, 1, 2/3, 1)` control points in Framer Motion. The card enters with a 6 px vertical offset. Keep the WebView clip fixed during both transitions.
+- While a modal is open, the two clipped islands blur their inert contents with a 9 px CSS filter using the same 200 ms curve. Their wrappers keep the outer edges fixed. The single hero video pauses on its last frame and resumes on close. A tray command that opens a dialog also dismisses the sidebar's portaled menu. Low-resource mode skips the blur and releases the video.
+- The three startup prompts are available immediately. After a successful boot, `utils/modalLoader.ts` warms the other eight local modules one at a time during idle callbacks. It pauses when hidden or in low-resource mode. Warm-up never mounts dialogs or runs their RPCs. A click reuses an active import and displays a cancel button after 140 ms if still waiting. Load the QR encoder only when generating a code.
 
-### 1.4 Chromium `256px` GPU Tile `backdrop-filter` Seam Pitfall
-Do **not** apply CSS `backdrop-filter: blur(...)` to `.hg-glass` or `.hg-glass-btn` in `frontend/src/index.css`. In Chromium/WebView2 Runtime 158, hardware Skia splits `backdrop-filter` sampling across `256px` GPU tile boundaries (notably at `x=768px` under the top-right playtime pill), producing a visible vertical brightness seam on the left edge of the pill. `.hg-glass` and `.hg-glass-btn` must use uniform translucent charcoal fills (`rgba(24, 24, 28, 0.76/0.78)`) with `overflow: hidden; isolation: isolate; transform: translateZ(0);`. (`QuickToolRail` uses `[data-testid="quick-tool-rail"]` standalone `backdrop-blur` with `rgba(68, 70, 76, 0.22)` and `grayscale(52%)`.)
+### 1.4 Avoiding seams during hover
+- WebView2 Runtime 158 can show vertical brightness jumps at GPU tile boundaries when a hover change triggers backdrop sampling. Keep CSS `backdrop-filter` and Tailwind `backdrop-blur` off interactive surfaces. Keep the top pills translucent and the outer bezel in WPF.
+- `StageFrost` shares a blurred 192 × 120 texture at the standard stage size. `utils/frost.ts` crops the existing hero image or video to match the centered cover, downsamples it by six, and applies blur and desaturation. `FrostLayer` copies the matching region to the tools, notices and floating panels. Reuse that texture after panel motion or title bar layout changes. Keep the previous crop until new artwork is ready. Missing artwork falls back to the base fill.
+- Static artwork only needs sampling on media load, resize or visibility recovery. Video updates use `timeupdate` limited to eight samples per second. Hidden pages skip sampling. Low-resource mode disconnects the source and clears the crops.
+- Check the role panel at 125%, 150% and 200% scaling. Compare the padding above the metrics before and after hovering over the refresh and playtime buttons. The padding should remain unchanged. Hovering over the quick tools on a static cover should cause zero canvas draws.
 
 ### 1.5 Drag-and-Drop, Clamping & `createPortal` Containment Rules
 - **Never use HTML5 `draggable` / `onDragStart` / `onDrop`** for launcher reordering or channel management. `WebView2CompositionControl` OS graphics capture routes synthetic pointer events where HTML5 `drop` fails reliably.
@@ -80,30 +84,37 @@ scripts/
 patches/
   Hi3Helper.Plugin.Core-root-export-delegates.patch  # Tracked SharedStatic.cs GC-rooting patch
 frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4 + Vite 6
-  vite.config.ts                       # Outputs production bundle to ../src/TalosLauncher.Host/wwwroot
+  vite.config.ts                       # Reads Directory.Build.props, outputs to ../src/TalosLauncher.Host/wwwroot
+  tests/                               # Node test runner and Vite SSR regression tests
   src/
     App.tsx                            # Dual-island layout & immediate setOverlayMode dimmer sync
-    bridge/client.ts & types.ts        # WebView2 RPC client + standalone browser preview fallback
+    bridge/client.ts & types.ts        # WebView2 RPC client, bounded waits and shared DTOs
+    bridge/preview.ts                  # Dynamically imported standalone browser fixtures
     store/useLauncherStore.ts          # Zustand state & bridge event wiring
+    store/settingsTabs.ts              # Settings tab reads, migration input and payload refresh
     theme/gameThemes.ts                # Per-game CSS variable tokens
     utils/format.ts                    # Size, speed & percentage formatting helpers
     components/
       GameSidebar.tsx                  # Left 94px Island, 60px icon tiles & Main-Stage context menu (no main-screen drag)
       TitleBar.tsx                     # 36px top bar pills/buttons (channel, account/data, payloads, settings, min, close)
-      QuickToolRail.tsx                # Translucent blurred right-side quick action island (+ ManageToolsModal trigger above divider)
+      QuickToolRail.tsx                # Translucent right-side quick action island (+ ManageToolsModal trigger above divider)
       NoticePanel.tsx                  # Split notice carousel (sliding animation) + tab panel (no scrollbar)
-      GameInfoHud.tsx                  # Bottom-left channel badge & title overlay
+      GameInfoHud.tsx                  # Top-left channel, version, shared folder and refresh controls
       LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair / Stop pill, speed badge & account switcher
       GameDataPanel.tsx                # Compact 36px weekly/total playtime pill and Skland role metrics
       AppUpdatePanel.tsx               # Stable release check and app update controls
       ToastStack.tsx                   # Stacked bottom notification toasts
       HeroBackdrop.tsx                 # Official key art / custom video stage background
+      StageFrost.tsx                   # Shared artwork source and per-panel crops backed by utils/frost.ts
       TalosPlanetIcon.tsx              # Vector Talos-II emblem
       modals/
-        ModalShell.tsx                 # Synchronized framer-motion backdrop + card shell
+        ModalHost.tsx                  # Shared overlay and idle dialog loading
+        ModalShell.tsx                 # Independent Framer Motion backdrop and card fades
         AddGameModal.tsx               # Compact 92px icon-only left dock + pointer DnD (add/reorder/remove)
         ManageToolsModal.tsx           # Per-channel right-rail tool dock + custom site/icon probe + pointer DnD
         GameSettingsModal.tsx          # Per-channel root path, account switch, custom args, video bg
+        DownloadsModal.tsx             # Session tasks from store/downloadTasks.ts
+        PlaytimeModal.tsx              # Local playtime totals and 7/30-day charts
         GlobalSettingsModal.tsx        # General, server payloads (load/), Xel migration, theme, logs, about
         AccountManagerModal.tsx        # Saved multi-account switching per channel
         SignHubModal.tsx               # Skland (QR/SMS/Password/Token) & SKPORT sign-in + logs
@@ -123,7 +134,8 @@ src/
   TalosLauncher.Core/                  # C# business facade & upstream adapter layer
     Services/                          # AccountService, CoreBootstrap, DashboardService, GameCatalogService,
                                        # GameLifecycleService, GameMediaService, GameStatusService,
-                                       # LauncherPaths, ServerPayloadService, SettingsService, SignService,
+                                       # LauncherBootState, LauncherPaths, PayloadIntegrityService, PlaytimeService,
+                                       # ServerPayloadService, SettingsService, SignService, WebViewResourcePolicy,
                                        # TalosUiPreferences, ToolCatalogService, WebsiteIconService,
                                        # WebViewGhostWindowPolicy, XelMigrationService,
                                        # AppUpdateMaintenance, AppUpdateManifest, AppUpdatePackage,
@@ -131,9 +143,8 @@ src/
     Models/CoreDtos.cs                 # Serialized DTO contracts shared over RPC
     Shims/                             # AntdUiLocalizationShim, HypergryphPluginCompatShim, ImageSharpCompatShim (MIT SkiaSharp)
     Upstream/                          # Synced Xel-Launcher Helpers, Models, Resources
-  TalosLauncher.Core.Tests/            # CoreTests.cs & AppUpdateTests.cs (47 xUnit tests: isolation, localization,
-                                       # playtime persistence/recovery, ghost-window policy, website icon probing,
-                                       # tools, stop targeting, payload guards, cache clearing, shims, GC, updates)
+  TalosLauncher.Core.Tests/            # xUnit tests for startup, payloads, updates and core services
+    TestDataDirectory.cs               # Test assembly initializer for isolated data and log paths
 third_party/
   Hi3Helper.Plugin.Hypergryph/         # Arknights/Endfield game management plugins + 7z.dll (cloned by bootstrap script)
   Xel-Launcher-ref/                    # Optional read-only upstream source reference (gitignored, not required to build)
@@ -156,10 +167,29 @@ third_party/
 - **App updates**. `app.checkUpdate` checks GitHub Releases, `app.prepareUpdate` downloads and checks the package, and `app.installUpdate` starts installation of the prepared package.
 - **Games, Tools & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.stop`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `tools.getState`, `tools.probeWebsite`, `tools.importIcon`, `tools.addBuiltIn`, `tools.addCustom`, `tools.remove`, `tools.reorder`, `tools.refreshCustomIcon`, `tools.reset`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
 - **Accounts**: `accounts.getState`, `accounts.add`, `accounts.backup`, `accounts.switch`, `accounts.setDefault`, `accounts.setEnabled`, `accounts.rename`, `accounts.delete`, `accounts.reorder`
-- **Payloads / Migration / Settings / Logs**: `payloads.list`, `payloads.setAutoUpdate`, `payloads.update`, `payloads.cancel`, `payloads.importFromDir`, `migration.detect`, `migration.dismiss`, `migration.import`, `settings.get`, `settings.update`, `settings.openDir`, `logs.get`
-- **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
+- **Payloads / Migration / Settings / Logs**: `payloads.list`, `payloads.checkIntegrity`, `payloads.setAutoUpdate`, `payloads.update`, `payloads.cancel`, `payloads.importFromDir`, `migration.detect`, `migration.dismiss`, `migration.import`, `settings.get`, `settings.update`, `settings.openDir`, `logs.get`
+- **Skland / SKPORT Sign & Dashboard**: `sign.getSkyland`, `sign.skylandCreateQr`, `sign.skylandPollQr`, `sign.skylandSendCode`, `sign.skylandLoginCode`, `sign.skylandLoginPassword`, `sign.skylandAddTokens`, `sign.skylandRemoveToken`, `sign.skylandClearTokens`, `sign.skylandSignNow`, `sign.skylandUpdateSettings`, `sign.skylandClearLogs`, `sign.getSkport`, `sign.skportLoginPassword`, `sign.skportAddTokens`, `sign.skportRemoveToken`, `sign.skportClearTokens`, `sign.skportSignNow`, `sign.skportUpdateSettings`, `sign.skportClearLogs`, `playtime.getStats`, `dashboard.get`, `dashboard.refresh`, `dashboard.switchRole`, `dashboard.setExpanded`, `dashboard.setVisible`
 
 `games.stop` takes a channel `iconName` and waits for the matched game process to exit. `games.getStatus` returns `canStop` for the channel that owns the running game. Shared-directory peers can remain visible as running while their stop action is disabled.
+
+### Background activity, downloads and statistics
+
+- `settings.update` accepts `lowResourceMode`, stored in `talos-ui.json` and disabled by default. The host applies it at boot and on settings changes. During play, a background page unmounts video and stops the notice carousel. When minimized, `WebViewResourcePolicy` also attempts suspension after collapse. Hiding to tray always attempts suspension. Restore or game exit re-evaluates the policy even if a suspend request is in flight. Game monitoring, playtime and download work remain in the host.
+- `playtime.getStats` reads the in-memory tracker, including unsaved playtime. It returns 30 local `dates` ending today and one entry per `gameId` in `games` with aligned `dailySeconds`, `weekSeconds`, `monthSeconds` and `totalSeconds`. Weeks start on Monday. The open modal refreshes every 30 seconds during play and reads the final sample after game exit. Manual refresh joins an outstanding read, displays progress for at least 450 ms and then shows success for 1.8 seconds or a retry action on error. No per-channel duplication or new history file is needed.
+- `store/downloadTasks.ts` consumes `game:operationProgress` and `payload:progress`. Tasks last for the current UI session. Installation paths group shared clients by operation kind. Payloads are grouped by channel. `games.startUpdate` returns `false` when the installation picker is cancelled. Terminal progress wins over late replies. Only `canPause` enables a pause and only a finished pause permits resume. Clearing history preserves paused and active entries.
+- `payloads.checkIntegrity` accepts `iconName` and returns `status`, `message`, `iconName`, `version` and `checkedFiles`. A `verified` result requires a complete local size and MD5 manifest. Steam or legacy records can yield `partial`. Version drift and inconclusive records yield `warning`. Confirmed `missing` or `corrupt` resources block an attempted switch. An already matching base client can skip a broken optional cache. Online checks compare files even for the same version and save per-file metadata only after verification.
+- `payloads.importFromDir` returns `{ importedCount, profiles, warnings }`. Stage and check known channels separately. For each successful replacement, keep the previous directory under `load/.<channel>-before-import-<id>`. Replace or clear the corresponding `load/.state/<channel>.json` and roll back the directory swap on a state write failure. Automatic post-update checks wait for the same operation lock as manual batches and imports. Their events carry `automatic: true` and `payloads.cancel` only affects manual batches.
+
+### Startup and refresh behavior
+
+- The host builds `app.getBootState` on a background scheduler. A single request-scoped configuration and preferences snapshot supplies settings, games, channels, and the selected channel's optional `selectedGameData` fields (`status`, `media`, `dashboard`, `accounts`). A failed migration or payload probe suppresses onboarding. The client can retry missing fields independently. Account switching still requires a successful account read before launch.
+- The UI shares pending channel reads and caches successful automatic refreshes for 15 seconds for game status, 30 seconds for dashboards and 60 seconds for media. Channel changes still check the live local process and accounts. Manual refresh bypasses these intervals. Banner caching uses four concurrent slots across channels and publishes the first slide early.
+- The playtime pill prefers the local status feed. Clicking it immediately changes the shared expansion preference. The host serializes preference writes in the background and the UI rolls back only the latest failed change. `isVideoEnabled` and `customVideoUrl` describe the configured file's availability. The global `enableVideoBackground` preference controls actual playback. Selecting a video uses the media response directly.
+- The RPC client waits 30 seconds by default. Status, media, dashboard refreshes, payload integrity checks and sign-in jobs have five-minute deadlines. File pickers, import, video copy, launch and update preparation have one hour. Installation, preload, repair and payload batches have 24 hours. Timeout releases the client request and ignores late responses. It does not cancel the host operation or trigger a retry. QR checks schedule their next attempt 2.2 seconds after completion.
+- In global settings, only an untouched migration path follows detection. A typed path, including an explicitly empty string, takes precedence. Discard stale migration and log reads when leaving their tab. The payload tab waits for active work to finish, shares any pending list read, and skips it when the operation supplied fresh profiles.
+- `payloads.update` returns `{ profiles, results }`. Each targeted online channel has a single terminal event in `results` with stage `Completed`, `Failed` or `Cancelled`. The UI uses the returned list once, preserves failed entries for selective retry and requires completion plus local files before continuing a blocked launch. Cancellation also marks channels that had not yet started.
+- The memory log retains 1,000 recent entries. Disk logging retains its existing 5 MiB rotation threshold. Only the browser preview loads the mock bridge. See §1.3 for secondary dialog loading.
+- On full exit, detach the bridge and status monitor before disposing the WebView. A minimal WPF composition window reproduced exit code `0xC0000409` with WebView2 Runtime 158.0.4370.61 even after disposal. A single collection in `App.OnExit` prevented it locally. Retest the process exit code when changing the runtime. Minimize and tray-hide must skip this cleanup.
 
 ### Host Push Events (`host -> frontend`)
 `game:statusChanged`, `game:mediaUpdated`, `game:operationProgress`, `payload:progress`, `sign:progress`, `dashboard:updated`, `window:stateChanged`, `app:toast`, `app:openModal`.
@@ -217,20 +247,30 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-deploy.ps1
 ```
 
 1. Runs `bootstrap-third-party.ps1 -VerifyOnly` to verify the plugin and submodule commits, the SevenZip library, and the complete `SharedStatic.cs` patch.
-2. Runs `npx.cmd --no-install tsc --noEmit` and `npm.cmd run build` in `frontend`. Vite writes the bundle to `src\TalosLauncher.Host\wwwroot\`.
-3. Removes stale workspace bins (`src\TalosLauncher.Host\bin`, `src\TalosLauncher.Core\bin\x64\Debug`, `src\TalosLauncher.Core.Tests\bin\x64\Debug`).
-4. `dotnet build TalosLauncher.sln -c Release -p:Platform=x64` -> writes deployed binary directly to `D:\Talos\TalosLauncher.exe` and runs `CleanStaleTalosAssets` target.
+2. Runs `npm.cmd test` and `npm.cmd run build` in `frontend`. The build includes TypeScript checking via `tsc -b`. Vite writes the bundle to `src\TalosLauncher.Host\wwwroot\`.
+3. Checks the fixed test destination `D:\Talos` for running instances, locked binaries and directory links before removing old program files and bundle directories. Keep `load\`, `logs\` and unrelated root files. The script also removes stale workspace bins (`src\TalosLauncher.Host\bin`, `src\TalosLauncher.Core\bin\x64\Debug`, `src\TalosLauncher.Core.Tests\bin\x64\Debug`).
+4. `dotnet build TalosLauncher.sln -c Release -p:Platform=x64 -p:TalosPackagingOutputPath=D:\Talos` writes directly to `D:\Talos\TalosLauncher.exe`. The script owns this cleanup, so the partial `CleanStaleTalosAssets` target is skipped. Use `-NoRestore` on the script only when the local dependency restore is current. Keep routine test builds out of `out\` and away from installed copies.
 5. `dotnet test src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'` must pass all Core tests.
+
+The xUnit assembly initializer creates a fresh temporary directory per test process and redirects Talos and legacy Xel state before upstream helpers cache their paths. Tests check the resolved data roots and use temporary files throughout. Frontend tests run against an in-memory WebView2 bridge and simulated timers. They require no game installation, sign-in or network access.
 
 ### Isolated Verification Build (When `D:\Talos` Is Running)
 If the user already has `D:\Talos\TalosLauncher.exe` running, build into a temporary output directory so `D:\Talos` DLLs stay untouched:
 
 ```powershell
-$outDir = Join-Path $env:TEMP 'talos-verify'
-if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+Push-Location frontend
+try {
+    npm.cmd test
+    if ($LASTEXITCODE) { throw 'Frontend tests failed' }
+    npm.cmd run build
+    if ($LASTEXITCODE) { throw 'Frontend build failed' }
+} finally {
+    Pop-Location
+}
+$outDir = Join-Path $env:TEMP ("talos-verify-" + [guid]::NewGuid().ToString("N"))
 dotnet build TalosLauncher.sln -c Release -p:Platform=x64 "-p:TalosPackagingOutputPath=$outDir"
 dotnet test src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'
-if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+Get-Item -LiteralPath (Join-Path $outDir "TalosLauncher.exe")
 ```
 
 ### Relocating or Re-Cloning the Local Workspace
@@ -264,13 +304,14 @@ Key UI test hooks exposed in React (`frontend/src`):
 - `[data-testid="quick-tool-rail"]`, `[data-testid="quick-tool-item-<id>"]`, `[data-testid="quick-tool-manage-btn"]`, `[data-testid="tools-left-dock"]`, `[data-testid="tool-dock-item-<id>"]`, `[data-testid="tools-reset-btn"]`
 - `[data-testid="built-in-tool-card-<id>"]`, `[data-testid="custom-tool-card-<id>"]`, `[data-testid="custom-tool-url-input"]`, `[data-testid="probe-tool-icon-btn"]`, `[data-testid="custom-tool-name-input"]`, `[data-testid="probe-status-note"]`, `[data-testid="add-custom-tool-btn"]`
 - `[data-testid="account-switcher-btn"]`, `[data-testid="account-option-<id>"]` (per-channel `selectedAccountIds`)
+- `[data-testid="playtime-menu"]`, `[data-testid="open-playtime"]`, `[data-testid="playtime-modal"]`, `[data-testid="playtime-refresh"]` (`data-state` values `idle`, `refreshing`, `success`, `error`), `[data-testid="open-downloads"]`, `[data-testid="download-center"]`, `[data-testid="payload-integrity-<iconName>"]`
 - `[data-testid="payload-prompt-pill"]`, `[data-testid="payload-manager-btn"]`, `[data-testid="payload-onboarding-item-<iconName>"]`, `[data-testid="payload-onboarding-download"]`, `[data-testid="payload-onboarding-import"]`, `[data-testid="payload-onboarding-dismiss"]`
 - `[data-testid="missing-payload-open-manager"]`, `[data-testid="missing-payload-download-launch"]`, `[data-testid="missing-payload-import"]`
 - `[data-testid="modal-backdrop"]`, `[data-testid="modal-close-button"]`, `[data-testid="toast-item"]`
 
 ## 6. GitHub Releases and app updates
 
-Pushes and pull requests targeting `master` or `main` build and test the Windows x64 app on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. To publish a stable release, update the version consistently across all 5 files (`Directory.Build.props`, `frontend/package.json`, both `version` fields in `frontend/package-lock.json`, fallback `appVersion` in `src/TalosLauncher.Host/MainWindow.xaml.cs`, and `VersionText` in `src/TalosLauncher.Host/TrayMenuWindow.xaml`), verify `build-deploy.ps1`, commit, and push the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes in a UTF-8 (no BOM) file and pass `-F` to `git tag` so Windows PowerShell does not mangle Chinese characters:
+Pushes and pull requests targeting `master` or `main` build and test the Windows x64 app on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. Set the product version only in `Directory.Build.props`. The host reads the assembly version at runtime, and Vite injects `__TALOS_VERSION__` for the sidebar and browser preview. To publish a stable release, verify `build-deploy.ps1`, commit, and push the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes in a UTF-8 (no BOM) file and pass `-F` to `git tag` so Windows PowerShell does not mangle Chinese characters:
 
 ```powershell
 git tag -a vX.Y.Z -F path\to\release-notes.md

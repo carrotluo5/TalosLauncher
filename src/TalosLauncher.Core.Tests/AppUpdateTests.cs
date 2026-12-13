@@ -107,7 +107,7 @@ namespace TalosLauncher.Core.Tests
         [InlineData(true)]
         public void ReplacesAppFilesAndRestoresPreviousFilesWhenAnInstallMoveFails(bool causeFailure)
         {
-            var directory = Path.Combine(AppContext.BaseDirectory, "talos-app-update-" + Guid.NewGuid().ToString("N"));
+            var directory = Path.Combine(TestDataDirectory.Root, "talos-app-update-" + Guid.NewGuid().ToString("N"));
             var root = Directory.CreateDirectory(Path.Combine(directory, "old")).FullName;
             var src = Directory.CreateDirectory(Path.Combine(directory, "new")).FullName;
             var backup = Path.Combine(directory, "backup");
@@ -160,7 +160,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void RetiresOnlyUnchangedLegacyFilesAbsentFromTheNewRelease()
         {
-            var root = Path.Combine(AppContext.BaseDirectory, "talos-app-migration-" + Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(TestDataDirectory.Root, "talos-app-migration-" + Guid.NewGuid().ToString("N"));
             try
             {
                 WriteFile(root, "TalosLauncher.pdb", "old original");
@@ -191,7 +191,7 @@ namespace TalosLauncher.Core.Tests
         [Fact]
         public void UpdateDiagnosticsSurviveRemovalOfTheStagingDirectory()
         {
-            var root = Path.Combine(AppContext.BaseDirectory, "talos-app-log-" + Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(TestDataDirectory.Root, "talos-app-log-" + Guid.NewGuid().ToString("N"));
             var stage = Directory.CreateDirectory(Path.Combine(root, ".talos-update-fixture")).FullName;
             try
             {

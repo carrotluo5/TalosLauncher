@@ -11,6 +11,7 @@ namespace TalosLauncher.Core.Services
         public string SelectedIconName { get; set; } = "";
         public Dictionary<string, string> CustomVideoBgPaths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public bool EnableVideoBackground { get; set; } = true;
+        public bool LowResourceMode { get; set; }
         public bool RequireAdminOnStartup { get; set; } = true;
         public int StartupElevationSchemaVersion { get; set; } = 0;
         public bool LegacyImportDismissed { get; set; } = false;

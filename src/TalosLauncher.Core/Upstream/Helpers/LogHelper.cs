@@ -1,26 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
+using TalosLauncher.Core.Services;
 
 namespace XelLauncher.Helpers
 {
     public static class LogHelper
     {
-        private static readonly List<string> _entries = new();
+        private const int MaxRecentEntries = 1000;
+        private static readonly Queue<string> _entries = new(MaxRecentEntries);
         public static event Action OnLog;
 
-        private static readonly string LogDir  = Path.Combine(
-            Path.GetDirectoryName(Environment.ProcessPath ?? AppContext.BaseDirectory)!, "logs");
-        private static readonly string LogFile = Path.Combine(
-            Path.GetDirectoryName(Environment.ProcessPath ?? AppContext.BaseDirectory)!, "logs", "app.log");
+        private static string LogFile => Path.Combine(LauncherPaths.LogsDir, "app.log");
         private const long MaxLogSize = 5 * 1024 * 1024; // 5 MB
         private static readonly object _fileLock = new();
 
         public static void Log(string message)
         {
             string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}";
-            lock (_entries) _entries.Add(line);
+            Remember(line);
             WriteToFile(line);
             NotifyChanged();
         }
@@ -32,22 +32,46 @@ namespace XelLauncher.Helpers
                 ? $"[ERROR] {context}: {ex.Message}"
                 : $"[ERROR] {ex.Message}";
             string fullLine = $"[{timestamp}] {header}{Environment.NewLine}{ex}";
-            lock (_entries) _entries.Add($"[{timestamp}] {header}");
+            Remember($"[{timestamp}] {header}");
             WriteToFile(fullLine);
             NotifyChanged();
         }
 
-        public static string GetAll()
+        private static void Remember(string line)
         {
             lock (_entries)
             {
-                if (_entries.Count > 0)
-                    return string.Join(Environment.NewLine, _entries);
+                if (_entries.Count == MaxRecentEntries) _entries.Dequeue();
+                _entries.Enqueue(line);
+            }
+        }
+
+        public static string GetAll() => GetRecent(MaxRecentEntries);
+
+        internal static string GetRecent(int maxLines)
+        {
+            if (maxLines <= 0) return "";
+            maxLines = Math.Min(maxLines, MaxRecentEntries);
+            string[] entries;
+            lock (_entries)
+            {
+                entries = _entries.ToArray();
+            }
+
+            if (entries.Length > 0)
+            {
+                // A single message may contain several lines. Keep the last lines
+                // without joining the entire session while holding the writer lock.
+                var lines = entries.TakeLast(maxLines)
+                    .SelectMany(entry => entry.Split(["\r\n", "\n"], StringSplitOptions.None));
+                return string.Join(Environment.NewLine, lines.TakeLast(maxLines));
             }
 
             try
             {
-                return File.Exists(LogFile) ? File.ReadAllText(LogFile, Encoding.UTF8) : "";
+                return File.Exists(LogFile)
+                    ? string.Join(Environment.NewLine, File.ReadLines(LogFile, Encoding.UTF8).TakeLast(maxLines))
+                    : "";
             }
             catch
             {
@@ -61,7 +85,7 @@ namespace XelLauncher.Helpers
             {
                 lock (_fileLock)
                 {
-                    Directory.CreateDirectory(LogDir);
+                    Directory.CreateDirectory(LauncherPaths.LogsDir);
                     if (File.Exists(LogFile) && new FileInfo(LogFile).Length > MaxLogSize)
                         File.Delete(LogFile);
                     File.AppendAllText(LogFile, line + Environment.NewLine, Encoding.UTF8);

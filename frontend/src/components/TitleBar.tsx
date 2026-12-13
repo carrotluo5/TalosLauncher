@@ -1,13 +1,17 @@
+import { useEffect } from 'react';
 import {
   ArrowDownToLine,
   Database,
+  Download,
   Minus,
   Settings,
   X,
 } from 'lucide-react';
 import { rpc } from '../bridge/client';
 import { useLauncherStore } from '../store/useLauncherStore';
+import { isWorking, useDownloadTasks } from '../store/downloadTasks';
 import { GameDataPanel } from './GameDataPanel';
+import { useFrostRefresh } from './StageFrost';
 import { GameInfoHud } from './GameInfoHud';
 
 const normalizeRootPath = (path: string) =>
@@ -19,6 +23,7 @@ export function TitleBar() {
   const games = useLauncherStore((s) => s.games);
   const payloads = useLauncherStore((s) => s.payloads);
   const openModal = useLauncherStore((s) => s.openModal);
+  const active = useDownloadTasks((tasks) => tasks.filter(isWorking).length);
 
   const missingPayloadCount = payloads.filter(
     (p) => p.supportsOnlineUpdate && p.autoUpdateEnabled && !p.directoryExists,
@@ -61,23 +66,26 @@ export function TitleBar() {
       allOnlinePayloadsEmpty &&
       !showXelImportPill);
 
+  const refreshFrost = useFrostRefresh();
+  useEffect(() => refreshFrost?.(), [showPayloadPill, refreshFrost]);
+
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[60px] items-center justify-between gap-3 px-5">
       {/* Left: compact channel/version pill */}
-      <div className="pointer-events-auto">
+      <div className="pointer-events-auto min-w-0">
         <GameInfoHud />
       </div>
 
       {/* Draggable center region */}
       <div
-        className="pointer-events-auto h-full flex-1 cursor-default"
+        className="pointer-events-auto h-full min-w-12 flex-1 cursor-default"
         onMouseDown={(e) => {
           if (e.button === 0) void rpc('window.startDrag');
         }}
       />
 
       {/* Right: playtime pill, payload button, and 3 equal-level circular buttons */}
-      <div className="pointer-events-auto flex items-center gap-2">
+      <div className="pointer-events-auto flex shrink-0 items-center gap-2">
         {showXelImportPill && (
           <button
             type="button"
@@ -91,6 +99,22 @@ export function TitleBar() {
         )}
 
         <GameDataPanel />
+
+        <button
+          type="button"
+          title="下载任务中心"
+          data-testid="open-downloads"
+          aria-label={active ? `下载任务中心，${active} 项进行中` : '下载任务中心'}
+          onClick={() => openModal('downloads')}
+          className="hg-glass-btn relative flex h-9 w-9 items-center justify-center rounded-full text-zinc-100 shadow-lg"
+        >
+          <Download className="h-4 w-4" />
+          {active > 0 && (
+            <span className="absolute right-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--accent)] px-0.5 text-[9px] font-bold text-[var(--accent-fg)]">
+              {active}
+            </span>
+          )}
+        </button>
 
         {showPayloadPill ? (
           <button

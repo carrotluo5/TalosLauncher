@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarCheck2, FolderOpen, Plus, Settings2, ShieldCheck, Wrench } from 'lucide-react';
+import { FrostLayer } from './StageFrost';
 import { isWebView2, rpc } from '../bridge/client';
 import type { ToolLinkDto } from '../bridge/types';
 import { useLauncherStore } from '../store/useLauncherStore';
@@ -29,22 +30,16 @@ export function QuickToolRail() {
   const itemBtnClass =
     'group relative flex h-10 w-10 items-center justify-center rounded-full text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.4)] transition hover:bg-white/24 hover:text-white';
   const tooltipClass =
-    'pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-[10px] bg-[#1D1E24]/95 px-2.5 py-1 text-xs text-zinc-100 opacity-0 shadow-xl backdrop-blur-md transition-opacity group-hover:opacity-100';
+    'pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-[10px] bg-[#24252c] px-2.5 py-1 text-xs text-zinc-100 opacity-0 shadow-xl transition-opacity group-hover:opacity-100';
 
   return (
-    /* Unified Right Frosted Island: cooler neutral gray with higher grayness & soft frost */
     <aside
       data-testid="quick-tool-rail"
-      className={`absolute right-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center rounded-l-[18px] px-2 ${
+      className={`hg-tool-rail absolute right-0 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center rounded-l-[18px] px-2 ${
         compact ? 'gap-1 py-2.5' : 'gap-1.5 py-3'
       }`}
-      style={{
-        backgroundColor: 'rgba(68, 70, 76, 0.22)',
-        backdropFilter: 'blur(24px) saturate(68%) grayscale(52%) brightness(0.92)',
-        boxShadow:
-          '-4px 4px 20px rgba(0, 0, 0, 0.14), inset 1px 0 0 rgba(255, 255, 255, 0.16)',
-      }}
     >
+      <FrostLayer />
       {/* Top: Only Daily Sign entry point (Skyland / SKPORT) */}
       <button
         type="button"

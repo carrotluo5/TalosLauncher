@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { shallow } from 'zustand/vanilla/shallow';
 import { onBridgeEvent, rpc, RpcError } from '../bridge/client';
 import type {
   AccountInfoDto,
@@ -17,6 +18,8 @@ import type {
   MissingServerPayloadErrorData,
   OperationProgressEvent,
   PayloadProgressEvent,
+  PayloadUpdateBatchDto,
+  SelectedGameData,
   ServerPayloadInfoDto,
   SignProgressEvent,
   SignProvider,
@@ -31,12 +34,18 @@ import type {
   WindowStateDto,
 } from '../bridge/types';
 import { applyThemeCssVars, resolveThemeTokens } from '../theme/gameThemes';
+import {
+  beginGameTask, bindInstallRoot, finishPending, forgetPaused, markPausing, queuePayloads,
+  receiveGameProgress, receivePayloadProgress, runningUpdateId, type GameTaskKind,
+} from './downloadTasks';
 
 export type ModalKind =
   | null
   | 'addGame'
   | 'manageTools'
   | 'accounts'
+  | 'playtime'
+  | 'downloads'
   | 'gameSettings'
   | 'globalSettings'
   | 'migrationPrompt'
@@ -69,6 +78,10 @@ export function resolveEffectiveAccountId(
   return defaultAccount?.id ?? launchAccounts[0]?.id ?? '';
 }
 
+export function hasAutomaticPayloadUpdate(state: Pick<LauncherState, 'payloadProgress'>) {
+  return Object.values(state.payloadProgress).some((ev) => ev.automatic && !ev.done);
+}
+
 interface LauncherState {
   booted: boolean;
   bootError: string;
@@ -88,21 +101,22 @@ interface LauncherState {
   signBusy: Record<SignProvider, boolean>;
   payloads: ServerPayloadInfoDto[];
   payloadProgress: Record<string, PayloadProgressEvent>;
+  payloadUpdating: boolean;
   speedHistory: Record<string, number[]>;
   launchBusy: Record<string, boolean>;
   stopBusy: Record<string, boolean>;
   windowState: WindowStateDto;
   modal: ModalKind;
   missingPayloadPrompt: (MissingServerPayloadErrorData & { message: string }) | null;
-  overlayActive: boolean;
   signTab: SignProvider;
   globalSettingsTab: GlobalSettingsTab;
   toasts: ToastMessage[];
 
   bootstrap: () => Promise<void>;
   selectGame: (iconName: string) => Promise<void>;
-  refreshStatus: (iconName: string) => Promise<void>;
-  refreshMedia: (iconName: string, force?: boolean) => Promise<void>;
+  refreshStatus: (iconName: string) => Promise<boolean>;
+  refreshMedia: (iconName: string, force?: boolean) => Promise<boolean>;
+  setCustomVideo: (iconName: string, filePath: string) => Promise<void>;
   loadAccounts: (iconName: string) => Promise<void>;
   setSelectedAccountId: (iconName: string, accountId: string) => void;
   setDefaultAccount: (iconName: string, accountId: string, apply: boolean) => Promise<void>;
@@ -145,9 +159,9 @@ interface LauncherState {
     },
   ) => Promise<void>;
   updateSettings: (patch: Partial<AppSettingsDto>) => Promise<void>;
-  loadPayloads: () => Promise<void>;
+  loadPayloads: (invalidatedIcon?: string) => Promise<void>;
   setPayloadAutoUpdate: (iconName: string, enabled: boolean) => Promise<void>;
-  updatePayloads: (iconNames: string[], force?: boolean) => Promise<ServerPayloadInfoDto[]>;
+  updatePayloads: (iconNames: string[], force?: boolean) => Promise<PayloadUpdateBatchDto>;
   cancelPayloads: () => Promise<void>;
   importPayloadsFromDir: (sourceDir: string) => Promise<number>;
   dismissMigration: () => Promise<void>;
@@ -157,7 +171,7 @@ interface LauncherState {
 
   // Game data dashboard
   loadDashboard: (iconName: string) => Promise<void>;
-  refreshDashboard: (iconName: string, force?: boolean) => Promise<void>;
+  refreshDashboard: (iconName: string, force?: boolean) => Promise<boolean>;
   switchDashboardRole: (iconName: string, direction: number) => Promise<void>;
   setDashboardExpanded: (iconName: string, expanded: boolean) => Promise<void>;
 
@@ -183,7 +197,6 @@ interface LauncherState {
 
   openModal: (modal: ModalKind, tab?: GlobalSettingsTab) => void;
   closeModal: () => void;
-  setOverlayActive: (active: boolean) => void;
   pushToast: (kind: ToastMessage['kind'], message: string) => void;
   dismissToast: (id: string) => void;
 }
@@ -194,11 +207,101 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
   const accountReads = new Map<string, Promise<void>>();
   const accountDefaultChanges = new Map<string, Promise<void>>();
   const pendingPauses = new Set<string>();
+  let deferredPayloadRefresh = false;
+  let payloadRead: {
+    previous: ServerPayloadInfoDto[];
+    invalidated: Set<string>;
+    request: Promise<void>;
+  } | undefined;
+  let expansionRequest = 0;
+  let bootRequest: Promise<void> | undefined;
+  let signStateRequest: Promise<void> | undefined;
+  const selections = new Map<string, Promise<void>>();
+  const refreshes = new Map<string, Promise<void>>();
+  const refreshedAt = new Map<string, number>();
+
+  // Only automatic network refreshes use this short cache. Always re-check the
+  // local process and account when switching, and never delay an explicit action.
+  function refreshIfDue(key: string, ttl: number, refresh: () => Promise<boolean>) {
+    if (refreshes.has(key) || Date.now() - (refreshedAt.get(key) ?? -Infinity) < ttl) return;
+    const request = refresh().then((ok) => {
+      if (ok && refreshes.get(key) === request) refreshedAt.set(key, Date.now());
+    }).finally(() => {
+      if (refreshes.get(key) === request) refreshes.delete(key);
+    });
+    refreshes.set(key, request);
+  }
+
+  function loadSelection(iconName: string, initial?: SelectedGameData | null) {
+    const pending = selections.get(iconName);
+    if (pending) return pending;
+
+    // Each module paints as soon as its local data is available. A failed
+    // dashboard or a slow account lookup must not block the other modules.
+    const status = initial?.status ? Promise.resolve() : refreshCachedStatus(iconName);
+    const media = initial?.media || get().media[iconName] ? Promise.resolve() :
+      rpc<GameMediaDto>('media.getCached', { iconName }).then((value) => {
+        if (!get().media[iconName]) set((s) => ({ media: { ...s.media, [iconName]: value } }));
+      }).catch(() => {});
+    const dashboard = initial?.dashboard ? Promise.resolve() : get().loadDashboard(iconName);
+    const accounts = initial?.accounts ? Promise.resolve() :
+      accountReads.get(iconName) ?? get().loadAccounts(iconName);
+
+    const request = Promise.allSettled([
+      status.then(() => refreshIfDue('status:' + iconName, 15_000, () => get().refreshStatus(iconName))),
+      media.then(() => refreshIfDue('media:' + iconName, 60_000, () => get().refreshMedia(iconName))),
+      dashboard.then(() => {
+        const dash = get().dashboards[iconName];
+        if (dash?.visible && (get().settings?.gameDataExpanded ?? dash.expanded) && dash.supportsGameData) {
+          refreshIfDue('dashboard:' + iconName, 30_000, () => get().refreshDashboard(iconName));
+        }
+      }),
+      accounts,
+    ]).then(() => {
+      if (selections.get(iconName) === request) selections.delete(iconName);
+    });
+    selections.set(iconName, request);
+    return request;
+  }
+
+  function applyBoot(boot: BootStateDto, importing = false) {
+    const selected = boot.selectedIconName || boot.games[0]?.iconName || '';
+    const data = boot.selectedGameData;
+    const prompt = boot.migration?.shouldPromptImport
+      ? 'migrationPrompt'
+      : boot.shouldPromptPayloadOnboarding ? 'payloadOnboarding' : null;
+    if (importing) {
+      selections.clear();
+      refreshes.clear();
+      refreshedAt.clear();
+      accountReads.clear();
+      signStateRequest = undefined;
+    }
+    set({
+      booted: true, bootError: '',
+      settings: boot.settings, games: boot.games, channels: boot.channels,
+      migration: boot.migration, payloads: boot.payloads ?? [],
+      selectedIconName: selected, windowState: boot.windowState,
+      modal: importing ? get().modal : prompt,
+      statuses: data?.status ? { [selected]: data.status } : {},
+      dashboards: data?.dashboard ? { [selected]: data.dashboard } : {},
+      media: data?.media ? { [selected]: data.media } : {},
+      accounts: data?.accounts ? { [selected]: data.accounts } : {},
+      selectedAccountIds: {},
+      skylandState: null, skportState: null,
+    });
+    syncTheme();
+    if (selected) void loadSelection(selected, data);
+    if (!boot.payloads) void get().loadPayloads();
+    void get().loadSignStates();
+  }
 
   async function refreshCachedStatus(iconName: string) {
     try {
+      const previous = get().statuses[iconName];
       const status = await rpc<GameStatusDto>('games.getStatus', { iconName });
-      set((s) => ({ statuses: { ...s.statuses, [iconName]: status } }));
+      if (get().statuses[iconName] === previous)
+        set((s) => ({ statuses: { ...s.statuses, [iconName]: status } }));
     } catch {
       // The host will publish the next available status update.
     }
@@ -231,6 +334,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     eventsWired = true;
 
     onBridgeEvent<GameStatusDto>('game:statusChanged', (status) => {
+      if (status.state === 'downloading') bindInstallRoot(status.iconName, status.installPath);
       set((s) => {
         const nextHistory = { ...s.speedHistory };
         if (status.state === 'downloading' && status.speedBytesPerSec >= 0) {
@@ -274,22 +378,23 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     });
 
     onBridgeEvent<OperationProgressEvent>('game:operationProgress', (ev) => {
+      receiveGameProgress(ev);
       if (ev.kind === 'launch') {
         set((s) => ({
           launchBusy: { ...s.launchBusy, [ev.iconName]: !ev.done },
         }));
       }
-      if (ev.done && ev.failed && ev.message) {
-        get().pushToast('error', ev.message);
-      }
     });
 
     onBridgeEvent<PayloadProgressEvent>('payload:progress', (ev) => {
+      if (!ev.automatic && (!get().payloadUpdating || get().payloadProgress[ev.iconName]?.done)) return;
+      receivePayloadProgress(ev);
       set((s) => ({
         payloadProgress: { ...s.payloadProgress, [ev.iconName]: ev },
       }));
-      if (ev.done) {
-        void get().loadPayloads();
+      if (ev.automatic && ev.done) {
+        if (get().payloadUpdating) deferredPayloadRefresh = true;
+        else void get().loadPayloads(ev.iconName);
       }
     });
 
@@ -306,6 +411,35 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
         get().openModal(ev.modal, ev.tab);
       }
     });
+  }
+
+  function installation(iconName: string) {
+    return get().games.find((g) => g.iconName === iconName)?.rootPath ||
+      get().statuses[iconName]?.installPath || '';
+  }
+
+  async function runGameTask(iconName: string, kind: GameTaskKind) {
+    const task = beginGameTask(kind, iconName, installation(iconName));
+    if (!task) return;
+    const methods = { update: 'games.startUpdate', preload: 'games.startPreload', repair: 'games.startRepair' };
+    try {
+      const started = await rpc<boolean>(methods[kind], { iconName });
+      // A terminal progress event (including pause) wins over RPC completion.
+      finishPending(task, started === false ? 'cancelled' : 'completed');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      finishPending(task, 'failed', message);
+      get().pushToast('error', message);
+    }
+    if (kind === 'update') {
+      // The folder picker can bind a new path before a transfer fails.
+      try {
+        const games = await rpc<GameItemDto[]>('games.list');
+        set({ games });
+      } catch (err) {
+        get().pushToast('warn', err instanceof Error ? err.message : String(err));
+      }
+    }
   }
 
   async function applyToolMutation(
@@ -355,97 +489,76 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     signBusy: { skyland: false, skport: false },
     payloads: [],
     payloadProgress: {},
+    payloadUpdating: false,
     speedHistory: {},
     launchBusy: {},
     stopBusy: {},
     windowState: { isMaximized: false, isElevated: false },
     modal: null,
     missingPayloadPrompt: null,
-    overlayActive: false,
     signTab: 'skyland',
     globalSettingsTab: 'general',
     toasts: [],
 
-    bootstrap: async () => {
+    bootstrap: () => {
+      if (bootRequest) return bootRequest;
+      if (get().booted && !get().bootError) return Promise.resolve();
       wireEvents();
-      try {
-        const boot = await rpc<BootStateDto>('app.getBootState');
-        const selected = boot.selectedIconName || boot.games[0]?.iconName || '';
-        const bootPayloads = boot.payloads ?? [];
-        set({
-          booted: true,
-          bootError: '',
-          settings: boot.settings,
-          games: boot.games,
-          channels: boot.channels,
-          migration: boot.migration,
-          payloads: bootPayloads,
-          selectedIconName: selected,
-          windowState: boot.windowState,
-          modal: boot.migration?.shouldPromptImport
-            ? 'migrationPrompt'
-            : boot.shouldPromptPayloadOnboarding
-              ? 'payloadOnboarding'
-              : null,
-        });
-        syncTheme();
-
-        if (selected) {
-          await get().selectGame(selected);
-        }
-        if (boot.payloads === undefined) {
-          void get().loadPayloads();
-        }
-        void get().loadSignStates();
-      } catch (err) {
-        set({
+      set({ booted: false, bootError: '' });
+      bootRequest = rpc<BootStateDto>('app.getBootState')
+        .then((boot) => applyBoot(boot))
+        .catch((err) => set({
           booted: true,
           bootError: err instanceof Error ? err.message : String(err),
-        });
-      }
+        }))
+        .finally(() => { bootRequest = undefined; });
+      return bootRequest;
     },
 
     selectGame: async (iconName) => {
-      set({ selectedIconName: iconName });
-      syncTheme();
-      void rpc('games.select', { iconName }).catch(() => {});
-
-      const [cachedStatus, cachedMedia, cachedDash] = await Promise.all([
-        rpc<GameStatusDto>('games.getStatus', { iconName }),
-        rpc<GameMediaDto>('media.getCached', { iconName }),
-        rpc<GameDashboardDto>('dashboard.get', { iconName }),
-        get().loadAccounts(iconName),
-      ]);
-
-      set((s) => ({
-        statuses: { ...s.statuses, [iconName]: cachedStatus },
-        media: { ...s.media, [iconName]: cachedMedia },
-        dashboards: { ...s.dashboards, [iconName]: cachedDash },
-      }));
-
-      void get().refreshStatus(iconName);
-      void get().refreshMedia(iconName, false);
-      if (cachedDash.visible && cachedDash.expanded && cachedDash.supportsGameData) {
-        void get().refreshDashboard(iconName, false);
+      if (get().selectedIconName !== iconName) {
+        set({ selectedIconName: iconName });
+        syncTheme();
+        void rpc('games.select', { iconName }).catch((err) => {
+          get().pushToast('warn', err instanceof Error ? err.message : String(err));
+        });
+      } else if (get().statuses[iconName] && get().media[iconName] &&
+                 get().accounts[iconName] && get().dashboards[iconName] &&
+                 Date.now() - (refreshedAt.get('status:' + iconName) ?? -Infinity) < 15_000) {
+        return;
       }
+      await loadSelection(iconName);
     },
 
     refreshStatus: async (iconName) => {
       try {
+        const previous = get().statuses[iconName];
         const st = await rpc<GameStatusDto>('games.refreshStatus', { iconName });
-        set((s) => ({ statuses: { ...s.statuses, [iconName]: st } }));
+        if (get().statuses[iconName] === previous)
+          set((s) => ({ statuses: { ...s.statuses, [iconName]: st } }));
+        return true;
       } catch {
-        // Ignore transient status refresh errors.
+        return false;
       }
     },
 
     refreshMedia: async (iconName, force = false) => {
       try {
+        const previous = get().media[iconName];
         const m = await rpc<GameMediaDto>('media.refresh', { iconName, force });
-        set((s) => ({ media: { ...s.media, [iconName]: m } }));
+        if (get().media[iconName] === previous)
+          set((s) => ({ media: { ...s.media, [iconName]: m } }));
+        return true;
       } catch {
-        // Ignore transient media refresh errors.
+        return false;
       }
+    },
+
+    setCustomVideo: async (iconName, filePath) => {
+      const media = await rpc<GameMediaDto>('media.setCustomVideo', { iconName, filePath });
+      set((s) => ({ media: { ...s.media, [iconName]: media } }));
+      const settings = await rpc<AppSettingsDto>('settings.get');
+      set({ settings });
     },
 
     loadAccounts: (iconName) => {
@@ -459,6 +572,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
           (error) => {
             const latest = accountReads.get(iconName);
             if (latest !== request) return latest;
+            // A launch with account switching must retry rather than use a stale snapshot.
+            const accounts = { ...get().accounts };
+            delete accounts[iconName];
+            set({ accounts });
             throw error;
           },
         )
@@ -557,21 +674,17 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       }
     },
 
-    startUpdate: async (iconName) => {
-      try {
-        await rpc('games.startUpdate', { iconName });
-        const games = await rpc<GameItemDto[]>('games.list');
-        set({ games });
-      } catch (err) {
-        get().pushToast('error', err instanceof Error ? err.message : String(err));
-      }
-    },
+    startUpdate: (iconName) => runGameTask(iconName, 'update'),
 
     pauseUpdate: async (iconName) => {
       if (pendingPauses.has(iconName)) return;
       pendingPauses.add(iconName);
+      const id = runningUpdateId(iconName, installation(iconName));
       try {
-        if (await rpc<boolean>('games.pauseUpdate', { iconName })) return;
+        if (await rpc<boolean>('games.pauseUpdate', { iconName })) {
+          markPausing(id);
+          return;
+        }
         void get().refreshStatus(iconName);
         get().pushToast('info', '当前下载已结束或暂时无法暂停。');
       } catch (err) {
@@ -582,25 +695,14 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       }
     },
 
-    startPreload: async (iconName) => {
-      try {
-        await rpc('games.startPreload', { iconName });
-      } catch (err) {
-        get().pushToast('error', err instanceof Error ? err.message : String(err));
-      }
-    },
+    startPreload: (iconName) => runGameTask(iconName, 'preload'),
 
-    startRepair: async (iconName) => {
-      try {
-        await rpc('games.startRepair', { iconName });
-      } catch (err) {
-        get().pushToast('error', err instanceof Error ? err.message : String(err));
-      }
-    },
+    startRepair: (iconName) => runGameTask(iconName, 'repair'),
 
     clearCache: async (iconName) => {
       try {
         const deleted = await rpc<boolean>('games.clearCache', { iconName });
+        forgetPaused(iconName, installation(iconName));
         get().pushToast(
           deleted ? 'success' : 'info',
           deleted ? '下载缓存已清理。' : '当前目录无下载缓存，已重置下载状态。',
@@ -628,6 +730,11 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     removeGame: async (iconName) => {
       const games = await rpc<GameItemDto[]>('games.remove', { iconName });
       const channels = await rpc<GameChannelDto[]>('games.listChannels');
+      for (const kind of ['status', 'media', 'dashboard']) {
+        refreshedAt.delete(kind + ':' + iconName);
+        refreshes.delete(kind + ':' + iconName);
+      }
+      selections.delete(iconName);
       const currentSelected = get().selectedIconName;
       const nextSelected =
         currentSelected === iconName ? games[0]?.iconName ?? '' : currentSelected;
@@ -697,7 +804,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       await rpc('games.updateSettings', { iconName, ...patch });
       const games = await rpc<GameItemDto[]>('games.list');
       set({ games });
-      await get().refreshStatus(iconName);
+      void get().refreshStatus(iconName);
       await get().loadAccounts(iconName);
     },
 
@@ -713,13 +820,29 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       }
     },
 
-    loadPayloads: async () => {
-      try {
-        const payloads = await rpc<ServerPayloadInfoDto[]>('payloads.list');
-        set({ payloads });
-      } catch {
-        // Ignore.
-      }
+    loadPayloads: (invalidatedIcon) => {
+      const previous = get().payloads;
+      const pending = payloadRead?.previous === previous ? payloadRead : undefined;
+      if (pending && !invalidatedIcon) return pending.request;
+      // A completed automatic update needs a newer read than one already in flight.
+      const invalidated = pending?.invalidated ?? new Set<string>();
+      if (invalidatedIcon) invalidated.add(invalidatedIcon);
+      const request = rpc<ServerPayloadInfoDto[]>('payloads.list').then((payloads) => {
+        if (payloadRead?.request !== request || previous !== get().payloads || get().payloadUpdating) return;
+        // Opening the tab refreshes the list. Keep an in-flight integrity check
+        // tied to its unchanged profile, but invalidate it after an actual update.
+        set({ payloads: payloads.map((p) => {
+          const old = previous.find((entry) => entry.iconName === p.iconName);
+          return old && !invalidated.has(p.iconName) && shallow(old, p) ? old : p;
+        }) });
+      }).catch((error) => {
+        if (payloadRead?.request !== request || previous !== get().payloads) return;
+        get().pushToast('warn', error instanceof Error ? error.message : String(error));
+      }).finally(() => {
+        if (payloadRead?.request === request) payloadRead = undefined;
+      });
+      payloadRead = { previous, invalidated, request };
+      return request;
     },
 
     setPayloadAutoUpdate: async (iconName, enabled) => {
@@ -731,25 +854,65 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     },
 
     updatePayloads: async (iconNames, force = false) => {
-      const payloads = await rpc<ServerPayloadInfoDto[]>('payloads.update', {
-        iconNames,
-        force,
-      });
-      set({ payloads });
-      return payloads;
+      if (get().payloadUpdating || hasAutomaticPayloadUpdate(get())) throw new Error('切服资源正在更新中。');
+      const targets = iconNames.length ? iconNames :
+        get().payloads.filter((p) => p.supportsOnlineUpdate).map((p) => p.iconName);
+      const previous = get().payloadProgress;
+      const progress = { ...previous };
+      for (const icon of targets) delete progress[icon];
+      const queued = queuePayloads(targets);
+      set({ payloadUpdating: true, payloadProgress: progress });
+      try {
+        const batch = await rpc<PayloadUpdateBatchDto>('payloads.update', { iconNames, force });
+        // The host can already be starting its next automatic check before the reply arrives.
+        const final = { ...get().payloadProgress };
+        for (const result of batch.results) {
+          receivePayloadProgress(result);
+          if (!final[result.iconName]?.automatic) final[result.iconName] = result;
+        }
+        for (const task of queued) finishPending(task, 'cancelled', '未执行此渠道');
+        set({ payloads: batch.profiles, payloadProgress: final });
+        return batch;
+      } catch (error) {
+        // Keep confirmed outcomes, including failures the user can retry.
+        for (const task of queued) finishPending(task, 'failed', error instanceof Error ? error.message : String(error));
+        const confirmed = { ...previous };
+        for (const event of Object.values(get().payloadProgress)) {
+          if (event.done || event.automatic) confirmed[event.iconName] = event;
+        }
+        set({ payloadProgress: confirmed });
+        throw error;
+      } finally {
+        set({ payloadUpdating: false });
+        if (deferredPayloadRefresh) {
+          deferredPayloadRefresh = false;
+          void get().loadPayloads();
+        }
+      }
     },
 
     cancelPayloads: async () => {
-      await rpc('payloads.cancel');
+      try {
+        await rpc('payloads.cancel');
+      } catch (error) {
+        get().pushToast('error', error instanceof Error ? error.message : String(error));
+      }
     },
 
     importPayloadsFromDir: async (sourceDir) => {
-      const res = await rpc<{ importedCount: number; profiles: ServerPayloadInfoDto[] }>(
+      if (get().payloadUpdating || hasAutomaticPayloadUpdate(get())) throw new Error('切服资源正在更新中。');
+      const res = await rpc<{ importedCount: number; profiles: ServerPayloadInfoDto[]; warnings?: string[] }>(
         'payloads.importFromDir',
         { sourceDir },
       );
-      set({ payloads: res.profiles });
-      get().pushToast('success', `已导入 ${res.importedCount} 个渠道切服资源。`);
+      if (!res.importedCount) {
+        get().pushToast('warn', res.warnings?.[0] || '未找到可导入的切服资源，请检查目录。');
+        return 0;
+      }
+      set({ payloads: res.profiles, payloadProgress: {} });
+      const message = `已导入 ${res.importedCount} 个渠道切服资源。`;
+      if (res.warnings?.length) get().pushToast('warn', message + res.warnings[0]);
+      else get().pushToast('success', message);
       return res.importedCount;
     },
 
@@ -789,26 +952,15 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     importMigration: async (options) => {
       const res = await rpc<ImportLegacyResultDto>('migration.import', { ...options });
       const boot = await rpc<BootStateDto>('app.getBootState');
-      const selected = boot.selectedIconName || boot.games[0]?.iconName || '';
-      set({
-        settings: boot.settings,
-        games: boot.games,
-        channels: boot.channels,
-        migration: boot.migration,
-        selectedIconName: selected,
-      });
-      syncTheme();
-      if (selected) {
-        await get().selectGame(selected);
-      }
-      await get().loadPayloads();
-      await get().loadSignStates();
+      applyBoot(boot, true);
       return res;
     },
 
     loadDashboard: async (iconName) => {
       try {
+        const previous = get().dashboards[iconName];
         const dash = await rpc<GameDashboardDto>('dashboard.get', { iconName });
+        if (get().dashboards[iconName] !== previous) return;
         set((s) => ({
           dashboards: { ...s.dashboards, [iconName]: dash },
         }));
@@ -833,6 +985,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
         set((s) => ({
           dashboards: { ...s.dashboards, [iconName]: dash },
         }));
+        return true;
       } catch (err) {
         set((s) => {
           const cur = s.dashboards[iconName];
@@ -845,6 +998,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
           };
         });
         get().pushToast('warn', err instanceof Error ? err.message : String(err));
+        return false;
       }
     },
 
@@ -860,30 +1014,42 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     },
 
     setDashboardExpanded: async (iconName, expanded) => {
+      // The panel uses one global preference. Do not wait for the host's file write
+      // or let late dashboard data collapse a panel the user just opened.
+      const request = ++expansionRequest;
+      const previous = get().settings?.gameDataExpanded ?? get().dashboards[iconName]?.expanded ?? false;
+      const apply = (value: boolean) => set((s) => ({
+        settings: s.settings ? { ...s.settings, gameDataExpanded: value } : s.settings,
+      }));
+      apply(expanded);
       try {
         const dash = await rpc<GameDashboardDto>('dashboard.setExpanded', { iconName, expanded });
-        set((s) => ({
-          dashboards: { ...s.dashboards, [iconName]: dash },
-          settings: s.settings ? { ...s.settings, gameDataExpanded: expanded } : s.settings,
-        }));
-        if (expanded && dash.supportsGameData && !dash.hasData) {
+        if (request !== expansionRequest) return;
+        if (expanded && dash.supportsGameData && !dash.hasData && !dash.needsSkylandLogin) {
           void get().refreshDashboard(iconName, false);
         }
       } catch (err) {
+        if (request !== expansionRequest) return;
+        apply(previous);
         get().pushToast('warn', err instanceof Error ? err.message : String(err));
       }
     },
 
-    loadSignStates: async () => {
-      try {
-        const [skylandState, skportState] = await Promise.all([
-          rpc<SignProviderStateDto>('sign.getSkyland'),
-          rpc<SignProviderStateDto>('sign.getSkport'),
-        ]);
-        set({ skylandState, skportState });
-      } catch {
-        // Ignore.
-      }
+    loadSignStates: () => {
+      if (signStateRequest) return signStateRequest;
+      const previous = get();
+      const request = Promise.allSettled([
+        rpc<SignProviderStateDto>('sign.getSkyland').then((skylandState) => {
+          if (signStateRequest === request && previous.skylandState === get().skylandState) set({ skylandState });
+        }),
+        rpc<SignProviderStateDto>('sign.getSkport').then((skportState) => {
+          if (signStateRequest === request && previous.skportState === get().skportState) set({ skportState });
+        }),
+      ]).then(() => {
+        if (signStateRequest === request) signStateRequest = undefined;
+      });
+      signStateRequest = request;
+      return request;
     },
 
     openSignHub: (tab) =>
@@ -1031,8 +1197,6 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       })),
 
     closeModal: () => set({ modal: null }),
-
-    setOverlayActive: (active) => set({ overlayActive: active }),
 
     pushToast: (kind, message) => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

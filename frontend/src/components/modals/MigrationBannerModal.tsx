@@ -16,6 +16,8 @@ export function MigrationBannerModal() {
 
   if (!migration) return null;
 
+  const showError = (error: unknown) => pushToast('error', error instanceof Error ? error.message : String(error));
+
   const handleBrowseLoad = async () => {
     const picked = await rpc<string | null>('dialog.pickFolder', {
       title: '选择原 XelLauncher 的 load 切服资源目录',
@@ -35,10 +37,12 @@ export function MigrationBannerModal() {
         importPayloads: Boolean(loadPath),
         customLoadPath: loadPath,
       });
-      pushToast(
-        'success',
-        `迁移完成：导入 ${res.importedGames} 个游戏配置、${res.importedAccounts} 个账号、${res.importedPayloadChannels} 个切服资源。`,
-      );
+      const counts = `导入了 ${res.importedGames} 个游戏配置、${res.importedAccounts} 个账号、${res.importedPayloadChannels} 个切服资源。`;
+      if (res.warnings?.length) {
+        pushToast('warn', `${counts}有 ${res.warnings.length} 条提示。${res.warnings[0]}`);
+      } else {
+        pushToast('success', counts);
+      }
       useLauncherStore.getState().closeModal();
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : String(err));
@@ -52,12 +56,12 @@ export function MigrationBannerModal() {
       title="检测到本地 XelLauncher 数据"
       subtitle="TalosLauncher 使用独立配置目录，可一键无损导入旧版配置、账号备份与切服资源"
       widthClass="w-[620px]"
-      onClose={() => void dismissMigration()}
+      onClose={() => void dismissMigration().catch(showError)}
       footer={
         <>
           <button
             type="button"
-            onClick={() => void dismissMigration()}
+            onClick={() => void dismissMigration().catch(showError)}
             className="rounded-xl border border-white/12 px-4 py-2 text-xs text-zinc-300 transition hover:bg-white/10"
           >
             暂不导入
@@ -135,7 +139,7 @@ export function MigrationBannerModal() {
             />
             <button
               type="button"
-              onClick={() => void handleBrowseLoad()}
+              onClick={() => void handleBrowseLoad().catch(showError)}
               className="flex items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-3 py-2 text-xs text-zinc-200 hover:bg-white/15"
             >
               <FolderOpen className="h-3.5 w-3.5" />

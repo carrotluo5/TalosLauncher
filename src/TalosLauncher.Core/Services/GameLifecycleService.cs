@@ -142,24 +142,25 @@ namespace TalosLauncher.Core.Services
                     sharedRootResolution.Mode == SharedRootMode.Shared &&
                     sharedRootResolution.ConfiguredChannels.All(c => c.SupportsGameManagement);
 
-                var payloadProfile = channel.PayloadProfile ?? ServerPayloadUpdater.GetProfile(canonical);
-                var resolvedPayloadDir = GameLauncher.GetPayloadDirPath(canonical);
-                var hasPayloadFiles = HasPayloadFiles(resolvedPayloadDir);
-
-                bool independentClient;
-                string payloadDir;
-                bool needSwitch;
-                if (useLinkedRuntime)
+                var payloadProfile = channel.PayloadProfile;
+                var independentClient = !useLinkedRuntime && LinkedClientPolicy.ShouldSkipServerPayloadSwitch(canonical, path);
+                var targetIsBase = sharedRootResolution.Base?.Matches(canonical) == true;
+                var hasPayloadFiles = HasPayloadFiles(GameLauncher.GetPayloadDirPath(canonical));
+                var needSwitch = !useLinkedRuntime && !independentClient && hasPayloadFiles;
+                PayloadIntegrityDto integrity = null;
+                if (payloadProfile != null && (needSwitch || (useLinkedRuntime && !targetIsBase)))
                 {
-                    independentClient = false;
-                    payloadDir = null;
-                    needSwitch = false;
-                }
-                else
-                {
-                    independentClient = LinkedClientPolicy.ShouldSkipServerPayloadSwitch(canonical, path);
-                    payloadDir = independentClient ? null : resolvedPayloadDir;
-                    needSwitch = payloadDir != null && hasPayloadFiles;
+                    integrity = await PayloadIntegrityService.CheckForLaunchAsync(canonical, path, ct).ConfigureAwait(false);
+                    if (integrity.BlocksSwitch && needSwitch &&
+                        string.Equals(SharedRootManager.DetectBaseChannel(channel.GameId, channel.ClientCompatibilityGroup, path),
+                            channel.Channel, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Never overwrite an already matching client with an incomplete optional cache.
+                        needSwitch = false;
+                        integrity = null;
+                    }
+                    if (integrity?.Status == "warning")
+                        ToastRequested?.Invoke("warn", integrity.Message);
                 }
 
                 EnsurePayloadReadyForSwitch(
@@ -169,7 +170,8 @@ namespace TalosLauncher.Core.Services
                     hasPayloadFiles: hasPayloadFiles,
                     supportsOnlineUpdate: ServerPayloadUpdater.IsUpdateSupported(canonical),
                     payloadDirectoryName: payloadProfile?.PayloadDirectoryName ?? canonical,
-                    targetLabel: channel.GetDisplayName(IsEnglish()));
+                    targetLabel: channel.GetDisplayName(IsEnglish()),
+                    integrity: integrity);
 
                 if (!useLinkedRuntime && needSwitch && GameLauncher.IsGameRunningFromDirectory(path, isEndfield))
                     throw new InvalidOperationException(Localizer.GetRequiredString("App.Game.CloseClientBeforeSwitch"));
@@ -179,8 +181,6 @@ namespace TalosLauncher.Core.Services
                 var launchPath = path;
                 if (useLinkedRuntime)
                 {
-                    var targetIsBase = sharedRootResolution.Base != null &&
-                        string.Equals(sharedRootResolution.Base.Channel, sharedRootResolution.Target.Channel, StringComparison.OrdinalIgnoreCase);
                     if (!targetIsBase)
                     {
                         try
@@ -365,14 +365,16 @@ namespace TalosLauncher.Core.Services
             bool hasPayloadFiles,
             bool supportsOnlineUpdate,
             string payloadDirectoryName,
-            string targetLabel)
+            string targetLabel,
+            PayloadIntegrityDto integrity = null)
         {
-            if (resolution == null || resolution.Mode != SharedRootMode.Shared || skipPayloadSwitch)
+            if (resolution == null || skipPayloadSwitch)
                 return;
 
             var targetIsBase = resolution.Base != null && resolution.Target != null &&
                                string.Equals(resolution.Base.Channel, resolution.Target.Channel, StringComparison.OrdinalIgnoreCase);
-            if (targetIsBase || hasPayloadFiles)
+            var needsRepair = integrity?.BlocksSwitch == true;
+            if (!needsRepair && (resolution.Mode != SharedRootMode.Shared || targetIsBase || hasPayloadFiles))
                 return;
 
             var baseLabel = !string.IsNullOrWhiteSpace(resolution.Base?.ChannelLabel)
@@ -383,7 +385,9 @@ namespace TalosLauncher.Core.Services
             var effectiveTarget = string.IsNullOrWhiteSpace(targetLabel) ? canonicalIconName : targetLabel;
             var dirName = string.IsNullOrWhiteSpace(payloadDirectoryName) ? canonicalIconName : payloadDirectoryName;
 
-            var message = supportsOnlineUpdate
+            var message = needsRepair
+                ? $"切服资源 load\\{dirName} 未通过本地校验。{integrity.Message}"
+                : supportsOnlineUpdate
                 ? $"当前共用目录底层为 {baseLabel}，切换到 {effectiveTarget} 需要先拉取切服资源（load\\{dirName}）。"
                 : $"当前共用目录底层为 {baseLabel}，切换到 {effectiveTarget} 需要在本地提供切服资源（load\\{dirName}）。";
 
@@ -610,7 +614,6 @@ namespace TalosLauncher.Core.Services
                     Done = true,
                     Failed = true
                 });
-                ToastRequested?.Invoke("error", ex.Message);
                 throw;
             }
             finally
@@ -692,7 +695,6 @@ namespace TalosLauncher.Core.Services
             {
                 LogHelper.LogError(ex, $"StartPreloadAsync({iconName})");
                 EmitProgress(iconName, "preload", "Failed", ex.Message, done: true, failed: true);
-                ToastRequested?.Invoke("error", ex.Message);
                 throw;
             }
             finally
@@ -764,7 +766,6 @@ namespace TalosLauncher.Core.Services
             {
                 LogHelper.LogError(ex, $"StartRepairAsync({iconName})");
                 EmitProgress(iconName, "repair", "Failed", ex.Message, done: true, failed: true);
-                ToastRequested?.Invoke("error", ex.Message);
                 throw;
             }
             finally
@@ -862,6 +863,7 @@ namespace TalosLauncher.Core.Services
                 try
                 {
                     await process.WaitForExitAsync().ConfigureAwait(false);
+                    GamePlaytime.FinishExited();
                     if (restoreFromTray)
                         RestoreWindowRequested?.Invoke();
                     await GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None).ConfigureAwait(false);
@@ -919,15 +921,20 @@ namespace TalosLauncher.Core.Services
         {
             var profile = ServerPayloadUpdater.GetProfile(iconName);
             if (profile == null) return;
+            string error;
             try
             {
-                await ServerPayloadUpdater.UpdateAsync(profile, force: false, progress: null, CancellationToken.None)
-                    .ConfigureAwait(false);
+                var result = await ServerPayloadService.AutoUpdateAsync(profile).ConfigureAwait(false);
+                if (!result.Failed) return;
+                error = result.ErrorMessage;
             }
             catch (Exception ex)
             {
                 LogHelper.LogError(ex, $"Server payload auto update failed: {iconName}");
+                error = ex.Message;
             }
+            var label = GameChannelCatalog.Get(iconName)?.GetDisplayName(IsEnglish()) ?? iconName;
+            ToastRequested?.Invoke("warn", $"「{label}」切服资源自动更新失败，可在任务中心重试。{error}");
         }
 
         private static bool IsServerPayloadAutoUpdateEnabled(string iconName) =>

@@ -14,11 +14,11 @@ namespace TalosLauncher.Core.Services
     {
         public const string ConfigDirEnvVar = "XELLAUNCHER_CONFIG_DIR";
 
-        public static string DefaultConfigDir { get; } = Path.Combine(
+        public static string DefaultConfigDir { get; private set; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "TalosLauncher");
 
-        public static string LegacyXelConfigDir { get; } = Path.Combine(
+        public static string LegacyXelConfigDir { get; private set; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "XelLauncher");
 
@@ -36,11 +36,20 @@ namespace TalosLauncher.Core.Services
 
         public static string GameCoversDir => Path.Combine(DefaultConfigDir, "GameCovers");
 
-        public static string LogsDir => Path.Combine(
+        public static string LogsDir { get; private set; } = Path.Combine(
             Path.GetDirectoryName(Environment.ProcessPath ?? AppBaseDir) ?? AppBaseDir,
             "logs");
 
         public static string TalosUiPrefsFile => Path.Combine(DefaultConfigDir, "talos-ui.json");
+
+        // Called once by the test assembly before upstream helpers cache any paths.
+        internal static void UseIsolatedDataRoot(string root)
+        {
+            DefaultConfigDir = Path.Combine(root, "TalosLauncher");
+            LegacyXelConfigDir = Path.Combine(root, "XelLauncher");
+            LogsDir = Path.Combine(root, "logs");
+            Environment.SetEnvironmentVariable(ConfigDirEnvVar, DefaultConfigDir);
+        }
 
 #pragma warning disable CA2255
         [ModuleInitializer]

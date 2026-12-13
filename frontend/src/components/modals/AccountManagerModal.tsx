@@ -33,6 +33,8 @@ export function AccountManagerModal() {
 
   if (!game) return null;
 
+  const showError = (error: unknown) => pushToast('error', error instanceof Error ? error.message : String(error));
+
   const handleAdd = async () => {
     const trimmed = newRemark.trim();
     if (!trimmed) return;
@@ -41,7 +43,7 @@ export function AccountManagerModal() {
       setNewRemark('');
       await loadAccounts(game.iconName);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      showError(err);
     }
   };
 
@@ -52,7 +54,7 @@ export function AccountManagerModal() {
       await loadAccounts(game.iconName);
       pushToast('success', `已保存当前登录态到账号「${remark}」。`);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
       setBusyId(null);
     }
@@ -66,7 +68,7 @@ export function AccountManagerModal() {
       await setDefaultAccount(game.iconName, id, apply);
       if (apply) pushToast('success', `已切换为「${remark}」并设为默认账号。`);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : String(err));
+      showError(err);
     } finally {
       setIsSettingDefault(false);
     }
@@ -124,7 +126,15 @@ export function AccountManagerModal() {
 
         {/* Account rows */}
         <div className="flex flex-col gap-2">
-          {(accState?.accounts ?? []).length === 0 ? (
+          {!accState ? (
+            <button
+              type="button"
+              onClick={() => void loadAccounts(game.iconName).catch(showError)}
+              className="rounded-xl border border-dashed border-white/12 py-10 text-xs text-zinc-300 hover:bg-white/5"
+            >
+              尚未取得账号数据，点击重新加载
+            </button>
+          ) : accState.accounts.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/12 py-10 text-center text-xs text-zinc-400">
               暂无账号记录，请先在上方添加账号槽位，随后点击「记录当前登录」。
             </div>
@@ -147,7 +157,7 @@ export function AccountManagerModal() {
                           iconName: game.iconName,
                           accountId: acc.id,
                           enabled: e.target.checked,
-                        }).then(() => loadAccounts(game.iconName))
+                        }).then(() => loadAccounts(game.iconName)).catch(showError)
                       }
                       title="启用/禁用该账号在下拉框中显示"
                       className="h-4 w-4 accent-[var(--accent)]"
@@ -160,14 +170,20 @@ export function AccountManagerModal() {
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleRenameSubmit(acc.id);
+                            if (e.key === 'Enter') {
+                              void handleRenameSubmit(acc.id).catch(showError);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setEditingId(null);
+                            }
                           }}
                           autoFocus
                           className="rounded border border-white/25 bg-black/50 px-2.5 py-1 text-sm text-white outline-none"
                         />
                         <button
                           type="button"
-                          onClick={() => void handleRenameSubmit(acc.id)}
+                          onClick={() => void handleRenameSubmit(acc.id).catch(showError)}
                           className="rounded bg-emerald-500/20 p-1.5 text-emerald-300 hover:bg-emerald-500/30"
                         >
                           <Check className="h-3.5 w-3.5" />
@@ -264,7 +280,7 @@ export function AccountManagerModal() {
                         }).then(() => {
                           setConfirmDeleteId(null);
                           return loadAccounts(game.iconName);
-                        });
+                        }).catch(showError);
                       }}
                       className={`rounded-lg border px-2 py-1.5 text-xs transition ${
                         isConfirmDel

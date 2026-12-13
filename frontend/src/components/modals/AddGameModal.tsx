@@ -392,7 +392,7 @@ export function AddGameModal() {
                       />
 
                       {/* Tiny corner badge mirroring GameSidebar */}
-                      <span className="pointer-events-none absolute -bottom-1 right-0 rounded-full bg-[#1D1E24]/95 px-1.5 py-px font-mono-tech text-[10px] font-bold leading-none text-zinc-200 shadow">
+                      <span className="pointer-events-none absolute -bottom-1 right-0 rounded-full bg-[#24252c] px-1.5 py-px font-mono-tech text-[10px] font-bold leading-none text-zinc-200 shadow">
                         {shortTag}
                       </span>
 
@@ -471,7 +471,7 @@ export function AddGameModal() {
           return createPortal(
             <div
               data-testid="addgame-drag-ghost"
-              className={`pointer-events-none fixed z-[200] flex h-[56px] w-[56px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14px] bg-[#1F2129]/95 shadow-[0_14px_32px_rgba(0,0,0,0.55)] backdrop-blur-md ring-2 ${
+              className={`pointer-events-none fixed z-[200] flex h-[56px] w-[56px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14px] bg-[#1F2129]/95 shadow-[0_14px_32px_rgba(0,0,0,0.55)] ring-2 ${
                 isRemovingFromLeft ? 'ring-red-400' : 'ring-[var(--accent)]'
               }`}
               style={{

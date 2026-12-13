@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Megaphone,
 } from 'lucide-react';
+import { FrostLayer, useFrostRefresh } from './StageFrost';
 import { rpc } from '../bridge/client';
 import { useLauncherStore } from '../store/useLauncherStore';
 
@@ -26,12 +27,12 @@ const bannerSlideVariants = {
   }),
 };
 
-export function NoticePanel() {
+export function NoticePanel({ lowResource = false }: { lowResource?: boolean }) {
+  const refreshFrost = useFrostRefresh();
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
-  const media = useLauncherStore((s) => s.media);
+  const activeMedia = useLauncherStore((s) => s.media[s.selectedIconName]);
   const games = useLauncherStore((s) => s.games);
 
-  const activeMedia = media[selectedIconName];
   const activeGame = games.find((g) => g.iconName === selectedIconName);
 
   const banners = useMemo(() => {
@@ -80,12 +81,12 @@ export function NoticePanel() {
   }, []);
 
   useEffect(() => {
-    if (banners.length <= 1 || collapsed) return;
+    if (banners.length <= 1 || collapsed || lowResource) return;
     const timer = window.setInterval(() => {
       paginate(1);
     }, 5500);
     return () => window.clearInterval(timer);
-  }, [banners.length, collapsed, paginate]);
+  }, [banners.length, collapsed, lowResource, paginate]);
 
   const filteredNotices = useMemo(() => {
     if (activeCategory === '全部') return notices;
@@ -117,11 +118,13 @@ export function NoticePanel() {
 
   return (
     <motion.section
+      onAnimationComplete={refreshFrost}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.22 }}
-      className="flex h-[138px] w-[540px] max-w-[min(540px,calc(100vw-460px))] min-w-[260px] overflow-hidden rounded-[14px] bg-[#18171a]/72 shadow-2xl backdrop-blur-md"
+      className="hg-notices relative isolate flex h-[138px] w-[540px] max-w-[min(540px,calc(100vw-460px))] min-w-[260px] overflow-hidden rounded-[14px] shadow-xl"
     >
+      <FrostLayer />
       {/* Left Banner Carousel with directional left/right slide + seamless loop */}
       {currentBanner && (
         <div className="group relative hidden h-full w-[228px] shrink-0 overflow-hidden bg-black/20 lg:block">

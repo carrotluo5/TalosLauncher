@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   CheckCircle2,
   KeyRound,
@@ -12,6 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { pollQrSession } from '../../utils/pollQrSession';
 import type { SignProvider } from '../../bridge/types';
 import { useLauncherStore } from '../../store/useLauncherStore';
 import { ModalShell } from './ModalShell';
@@ -85,29 +85,11 @@ export function SignHubModal() {
   // Poll active Skyland QR session every 2.2s
   useEffect(() => {
     if (!scanId || signTab !== 'skyland' || skylandMethod !== 'qr') return;
-    let cancelled = false;
-
-    const timer = window.setInterval(() => {
-      void (async () => {
-        try {
-          const res = await pollSkylandQr(scanId);
-          if (cancelled) return;
-          if (res.message) setQrStatusText(res.message);
-          if (res.completed || res.expired) {
-            setScanId('');
-          }
-        } catch (err) {
-          if (!cancelled) {
-            setQrStatusText(err instanceof Error ? err.message : String(err));
-          }
-        }
-      })();
-    }, 2200);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+    return pollQrSession(
+      () => pollSkylandQr(scanId),
+      setQrStatusText,
+      () => setScanId(''),
+    );
   }, [scanId, signTab, skylandMethod, pollSkylandQr]);
 
   const activeState = signTab === 'skyland' ? skylandState : skportState;
@@ -122,10 +104,11 @@ export function SignHubModal() {
   }, [logs.length, signTab]);
 
   const handleGenerateQr = async () => {
+    setScanId('');
     setQrLoading(true);
     setQrStatusText('正在创建扫码会话...');
     try {
-      const qr = await createSkylandQr();
+      const [qr, { default: QRCode }] = await Promise.all([createSkylandQr(), import('qrcode')]);
       const dataUrl = await QRCode.toDataURL(qr.scanUrl, {
         width: 176,
         margin: 1,
