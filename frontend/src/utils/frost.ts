@@ -109,16 +109,17 @@ export function createFrost() {
 
     const resize = new ResizeObserver(render);
     resize.observe(stage);
-    stage.addEventListener('load', render, true);
-    stage.addEventListener('error', render, true);
+    // Use an options object so Node 22 EventTarget.removeEventListener matches capture listeners.
+    stage.addEventListener('load', render, { capture: true });
+    stage.addEventListener('error', render, { capture: true });
     video?.addEventListener('loadeddata', render);
     video?.addEventListener('timeupdate', onTimeUpdate);
     document.addEventListener('visibilitychange', render);
     // ResizeObserver also delivers the first size for already cached media.
     return () => {
       resize.disconnect();
-      stage.removeEventListener('load', render, true);
-      stage.removeEventListener('error', render, true);
+      stage.removeEventListener('load', render, { capture: true });
+      stage.removeEventListener('error', render, { capture: true });
       video?.removeEventListener('loadeddata', render);
       video?.removeEventListener('timeupdate', onTimeUpdate);
       document.removeEventListener('visibilitychange', render);
