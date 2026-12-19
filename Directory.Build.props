@@ -3,4 +3,7 @@
     <Version>0.3.0</Version>
     <GitHubRepository Condition="'$(GitHubRepository)' == ''">carrotluo5/TalosLauncher</GitHubRepository>
   </PropertyGroup>
+  <PropertyGroup Condition="$([System.String]::Copy('$(MSBuildProjectFullPath)').StartsWith('$(MSBuildThisFileDirectory)third_party', System.StringComparison.OrdinalIgnoreCase))">
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)\obj\packages.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
 </Project>

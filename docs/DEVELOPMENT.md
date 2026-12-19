@@ -90,7 +90,8 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
     App.tsx                            # Dual-island layout & immediate setOverlayMode dimmer sync
     bridge/client.ts & types.ts        # WebView2 RPC client, bounded waits and shared DTOs
     bridge/preview.ts                  # Dynamically imported standalone browser fixtures
-    store/useLauncherStore.ts          # Zustand state & bridge event wiring
+    store/useLauncherStore.ts          # Zustand store orchestrator & re-exports
+    store/slices/                      # Account, game/tool, payload/migration, dashboard/sign slices, bridgeEvents & types
     store/settingsTabs.ts              # Settings tab reads, migration input and payload refresh
     theme/gameThemes.ts                # Per-game CSS variable tokens
     utils/format.ts                    # Size, speed & percentage formatting helpers
@@ -115,7 +116,8 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
         GameSettingsModal.tsx          # Per-channel root path, account switch, custom args, video bg
         DownloadsModal.tsx             # Session tasks from store/downloadTasks.ts
         PlaytimeModal.tsx              # Local playtime totals and 7/30-day charts
-        GlobalSettingsModal.tsx        # General, server payloads (load/), Xel migration, theme, logs, about
+        GlobalSettingsModal.tsx        # Settings dialog shell & tab orchestration
+        globalSettings/                # Tab components (General, Payloads, Migration, Appearance, Logs, About) & controls
         AccountManagerModal.tsx        # Saved multi-account switching per channel
         SignHubModal.tsx               # Skland (QR/SMS/Password/Token) & SKPORT sign-in + logs
         MigrationBannerModal.tsx       # One-time non-destructive import from XelLauncher
@@ -130,8 +132,10 @@ src/
     TrayMenuWindow.xaml(.cs)           # Native dark WPF tray context flyout (DPI-aware & Alt-Tab hidden)
     AutoSignRunner.cs                  # Headless CLI sign runner
     Assets/talos.ico                   # App & tray icon
-    Bridge/BridgeDispatcher.cs         # JSON-RPC request router & push event dispatcher (+ RpcMessage.cs)
-  TalosLauncher.Core/                  # C# business facade & upstream adapter layer
+    Bridge/BridgeDispatcher.cs         # WebView2 bridge transport, event wiring & lifecycle (+ Handlers/AppWindowBridgeHandler.cs)
+  TalosLauncher.Core/                  # C# business facade, RPC handlers & upstream adapter layer
+    Bridge/                            # RpcMessages, BridgeArgReader, BridgeExecutionContext, IBridgeMethodHandler, BridgeRpcProcessor
+      Handlers/                        # Games, ToolsMedia, Accounts, PayloadsSettings & SignDashboard handlers
     Services/                          # AccountService, CoreBootstrap, DashboardService, GameCatalogService,
                                        # GameLifecycleService, GameMediaService, GameStatusService,
                                        # LauncherBootState, LauncherPaths, PayloadIntegrityService, PlaytimeService,
@@ -142,8 +146,9 @@ src/
                                        # AppUpdateService, AppUpdateWorker
     Models/CoreDtos.cs                 # Serialized DTO contracts shared over RPC
     Shims/                             # AntdUiLocalizationShim, HypergryphPluginCompatShim, ImageSharpCompatShim (MIT SkiaSharp)
-    Upstream/                          # Synced Xel-Launcher Helpers, Models, Resources
-  TalosLauncher.Core.Tests/            # xUnit tests for startup, payloads, updates and core services
+    Upstream/                          # Synced Xel-Launcher Helpers (41), Models (5), Resources (41)
+  TalosLauncher.Core.Tests/            # xUnit tests for startup, payloads, updates, bridge RPC and core services
+    BridgeRpcTests.cs                  # Tests for BridgeArgReader, BridgeRpcProcessor, preference queue & Core handlers
     TestDataDirectory.cs               # Test assembly initializer for isolated data and log paths
 third_party/
   Hi3Helper.Plugin.Hypergryph/         # Arknights/Endfield game management plugins + 7z.dll (cloned by bootstrap script)
@@ -225,7 +230,7 @@ third_party/
 > Use `npm.cmd` and `npx.cmd` in Windows PowerShell to avoid execution policy blocks on `.ps1` shims.
 
 ### Clean-Clone Bootstrap & Full Build / Test (`D:\Talos\TalosLauncher.exe`)
-Install Git, the .NET 10 SDK and Node.js 22 with npm. On a fresh checkout, prepare the pinned plugin and install frontend dependencies from the npm lockfile.
+Install Git, the .NET 10 SDK and Node.js 22 (pinned in `frontend/.nvmrc`; `frontend/package.json` requires `>=22`) with npm. On a fresh checkout, prepare the pinned plugin and install frontend dependencies from the npm lockfile.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-third-party.ps1
@@ -311,7 +316,7 @@ Key UI test hooks exposed in React (`frontend/src`):
 
 ## 6. GitHub Releases and app updates
 
-Pushes and pull requests targeting `master` or `main` build and test the Windows x64 app on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. Set the product version only in `Directory.Build.props`. The host reads the assembly version at runtime, and Vite injects `__TALOS_VERSION__` for the sidebar and browser preview. To publish a stable release, verify `build-deploy.ps1`, commit, and push the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes in a UTF-8 (no BOM) file and pass `-F` to `git tag` so Windows PowerShell does not mangle Chinese characters:
+Pushes and pull requests targeting `master` or `main` run both the Windows x64 `build` job and the Node 22/24 `frontend-tests` matrix on GitHub Actions. Documentation-only changes to `README.md`, `AGENTS.md`, and `docs/**` skip these builds. The [workflow](../.github/workflows/windows-release.yml) uploads an installer, update ZIP, and SHA-256 checksum on each successful build. Set the product version only in `Directory.Build.props`. The host reads the assembly version at runtime, and Vite injects `__TALOS_VERSION__` for the sidebar and browser preview. To publish a stable release, verify `build-deploy.ps1`, commit, push `master`, and wait for the GitHub Actions workflow (`build` and `frontend-tests` on Node 22/24) to pass **before** creating and pushing the matching annotated `vX.Y.Z` tag. The workflow requires the tag and product version to match and uses the annotation as the release notes. Write concise Chinese release notes in a UTF-8 (no BOM) file and pass `-F` to `git tag` so Windows PowerShell does not mangle Chinese characters:
 
 ```powershell
 git tag -a vX.Y.Z -F path\to\release-notes.md
@@ -323,3 +328,24 @@ The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contai
 For `vX.Y.Z`, the release assets are `TalosLauncher-X.Y.Z-win-x64-setup.exe`, `TalosLauncher-X.Y.Z-win-x64-update.zip`, and `TalosLauncher-X.Y.Z-win-x64-update.zip.sha256`. The archive contains application files at its root. The workflow passes the generated ZIP to `AppUpdateTests.ValidatesBuiltReleaseArchive` through `TALOS_UPDATE_PACKAGE_TEST_PATH` before publishing. [Packaging script](../scripts/package-release.ps1)
 
 In the desktop app, open **设置 → 关于项目 → 检查更新**. When a newer stable release is available, **下载、安装并重启** downloads the update ZIP and its checksum from the same GitHub release. The app verifies the checksum before the updater replaces program files and restarts. The shared installer and update payload contains `Resources/ReleaseManifest.json` with release file paths and SHA-256 hashes. Future updates use the old and new manifests to retire unchanged release files through the same backup and rollback as replacements. Update diagnostics are written to `logs/update.log` in the installation directory. The update uses the current Windows account and requires write access to the installation directory.
+
+---
+
+## 7. Upstream Sync Baseline & Local Divergences
+
+`src/TalosLauncher.Core/Upstream/` was initially synced from [`lTinchl/Xel-Launcher`](https://github.com/lTinchl/Xel-Launcher) commit `b8c30e6` (recorded in TalosLauncher commit `d11b3e7`), comprising 41 files in `Helpers/`, 5 in `Models/`, and 41 in `Resources/`. Platform compatibility adapters live separately under `src/TalosLauncher.Core/Shims/` (`AntdUiLocalizationShim.cs`, `HypergryphPluginCompatShim.cs`, and `ImageSharpCompatShim.cs` backed by MIT SkiaSharp).
+
+Files under `src/TalosLauncher.Core/Upstream/` that have diverged locally since `d11b3e7`:
+
+| File | Introduced In | Summary of Local Divergence |
+| --- | --- | --- |
+| `Helpers/GamePlaytime.cs` | `v0.2.4`, `v0.3.0` | Crash-safe `WriteThrough` + atomic `File.Replace` `.bak` rotation & corrupt quarantine; `Snapshot()`, `Calculate()`, `SummaryCache`, and Monday-start calendar totals shared with `PlaytimeService`. |
+| `Helpers/ServerPayloadUpdater.cs` | `v0.3.0` | Payload directory operation lock, per-file size/MD5 manifest validation, safe backup/rollback swap for local imports (`preserveBackup`), atomic temp-named state writes, and `GetStatePath`/`HasExpectedMd5Async` exposure. |
+| `Helpers/GameLauncher.cs` | `v0.2.3` | Launched-process tracking (`TrackLaunchedGame`, `GetTrackedGameChannel`) and safe executable-path-verified termination (`StopGameProcessAsync`). |
+| `Helpers/GameUpdateManager.cs` | `v0.1.0` | Per-install update generation tracking (`UpdateGenerations`, `GetGeneration`), `GetState(out paused)`, `Finish()` guard, and cancellation failure logging. |
+| `Helpers/LogHelper.cs` | `v0.3.0` | Bounded 1,000-entry in-memory log buffer alongside 5 MiB disk rotation. |
+| `Helpers/EndfieldService.cs` | post-`v0.3.0` | Removed `#nullable`-less `GameStatus?` annotation to eliminate `CS8632`. |
+| `Resources/i18n/Strings.resx` & `Strings.en-US.resx` | `v0.2.3`, `v0.2.4` | Added `App.Game.Stop.{TargetChanged,AccessDenied,Timeout}` strings and updated `App.Game.Dashboard.TotalPlaytime` to `总时长：{0:0.0} 小时`. |
+| `Resources/Icon/{LubiaoWiki.ico,PenguinStats.png}` | `v0.2.2` | Added built-in Arknights quick-tool icons. |
+
+When syncing newer commits from `Xel-Launcher`, diff against `b8c30e6` (or `d11b3e7` for files untouched upstream) and re-apply or verify every row above before running `CoreTests`, `PlaytimeStatsTests`, `PayloadIntegrityTests`, and `PayloadUpdateTests`.

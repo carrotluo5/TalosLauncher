@@ -56,7 +56,7 @@ namespace XelLauncher.Helpers
         /// 检查游戏状态：是否已安装、是否有更新、本地/远端版本号。
         /// API 请求失败时返回 null。
         /// </summary>
-        public async Task<GameStatus?> CheckStatusAsync(string installPath, CancellationToken ct = default)
+        public async Task<GameStatus> CheckStatusAsync(string installPath, CancellationToken ct = default)
         {
             var manager = _preset.GameManager;
             if (manager == null) return null;

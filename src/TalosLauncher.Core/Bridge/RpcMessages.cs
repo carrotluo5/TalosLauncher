@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace TalosLauncher.Host.Bridge
+namespace TalosLauncher.Core.Bridge
 {
     public sealed class RpcRequest
     {
