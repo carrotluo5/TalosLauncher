@@ -58,7 +58,11 @@ jobs:
       - name: Validate version and prepare pinned plugin dependencies
         shell: pwsh
         run: |
-          $version = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          $versionNodes = @(([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).SelectNodes('/Project/PropertyGroup/Version'))
+          if ($versionNodes.Count -ne 1) {
+            throw "Directory.Build.props must define exactly one Version element in X.Y.Z format."
+          }
+          $version = $versionNodes[0].InnerText.Trim()
           if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
             throw "Directory.Build.props must define a stable version in X.Y.Z format."
           }
@@ -104,7 +108,11 @@ jobs:
         shell: pwsh
         run: |
           $releaseDirectory = Join-Path $env:RUNNER_TEMP 'talos-release'
-          $version = ([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          $versionNodes = @(([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).SelectNodes('/Project/PropertyGroup/Version'))
+          if ($versionNodes.Count -ne 1) {
+            throw "Directory.Build.props must define exactly one Version element in X.Y.Z format."
+          }
+          $version = $versionNodes[0].InnerText.Trim()
           $env:TALOS_UPDATE_PACKAGE_TEST_PATH = Join-Path $releaseDirectory "TalosLauncher-$version-win-x64-update.zip"
           dotnet test src/TalosLauncher.Core.Tests/TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --filter 'FullyQualifiedName~ValidatesBuiltReleaseArchive'
           exit $LASTEXITCODE

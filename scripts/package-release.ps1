@@ -12,7 +12,11 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+$versionNodes = @(([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).SelectNodes('/Project/PropertyGroup/Version'))
+if ($versionNodes.Count -ne 1) {
+    throw 'Directory.Build.props must define exactly one Version element in X.Y.Z format.'
+}
+$version = $versionNodes[0].InnerText.Trim()
 if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
     throw 'Directory.Build.props must define a stable version in X.Y.Z format.'
 }
