@@ -344,7 +344,7 @@ Files under `src/TalosLauncher.Core/Upstream/` that have diverged locally since 
 | `Helpers/GameLauncher.cs` | `v0.2.3` | Launched-process tracking (`TrackLaunchedGame`, `GetTrackedGameChannel`) and safe executable-path-verified termination (`StopGameProcessAsync`). |
 | `Helpers/GameUpdateManager.cs` | `v0.1.0` | Per-install update generation tracking (`UpdateGenerations`, `GetGeneration`), `GetState(out paused)`, `Finish()` guard, and cancellation failure logging. |
 | `Helpers/LogHelper.cs` | `v0.3.0` | Bounded 1,000-entry in-memory log buffer alongside 5 MiB disk rotation. |
-| `Helpers/EndfieldService.cs` | post-`v0.3.0` | Removed `#nullable`-less `GameStatus?` annotation to eliminate `CS8632`. |
+| `Helpers/EndfieldService.cs` | `v0.3.1` | Removed `#nullable`-less `GameStatus?` annotation to eliminate `CS8632`. |
 | `Resources/i18n/Strings.resx` & `Strings.en-US.resx` | `v0.2.3`, `v0.2.4` | Added `App.Game.Stop.{TargetChanged,AccessDenied,Timeout}` strings and updated `App.Game.Dashboard.TotalPlaytime` to `总时长：{0:0.0} 小时`. |
 | `Resources/Icon/{LubiaoWiki.ico,PenguinStats.png}` | `v0.2.2` | Added built-in Arknights quick-tool icons. |
 
