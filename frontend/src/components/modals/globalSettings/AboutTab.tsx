@@ -1,26 +1,33 @@
 import { ExternalLink } from 'lucide-react';
 import { rpc } from '../../../bridge/client';
+import type { AppSettingsDto } from '../../../bridge/types';
 import { AppUpdatePanel } from '../../AppUpdatePanel';
 
 export function AboutTab({
-  appVersion,
+  settings,
+  updateSettings,
   showError,
 }: {
-  appVersion: string;
+  settings: AppSettingsDto;
+  updateSettings: (patch: Partial<AppSettingsDto>) => Promise<void>;
   showError: (err: unknown) => void;
 }) {
   return (
     <div className="flex flex-col gap-4 text-xs leading-relaxed text-zinc-300">
       <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
         <div className="text-base font-bold text-white">
-          TalosLauncher v{appVersion}
+          TalosLauncher v{settings.appVersion}
         </div>
         <span className="rounded bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-300">
           Apache-2.0
         </span>
       </div>
 
-      <AppUpdatePanel />
+      <AppUpdatePanel
+        updateMirror={settings.updateMirror}
+        updateMirrors={settings.updateMirrors}
+        onChangeMirror={(mirrorId) => void updateSettings({ updateMirror: mirrorId })}
+      />
 
       <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
         <div className="font-semibold text-white">致谢</div>

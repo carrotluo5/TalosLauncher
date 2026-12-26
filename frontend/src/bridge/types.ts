@@ -249,6 +249,12 @@ export interface ImportLegacyResultDto {
   warnings: string[];
 }
 
+export interface UpdateMirrorOptionDto {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export interface AppSettingsDto {
   language: string;
   closeAfterLaunch: boolean;
@@ -263,6 +269,8 @@ export interface AppSettingsDto {
   gameDataExpanded: boolean;
   useHardLink: boolean;
   accentMode: 'game' | 'endfield' | 'arknights';
+  updateMirror: string;
+  updateMirrors: UpdateMirrorOptionDto[];
   enableVideoBackground: boolean;
   requireAdminOnStartup: boolean;
   payloadOnboardingDismissed: boolean;
@@ -281,6 +289,7 @@ export interface AppUpdateInfo {
   available: boolean;
   releaseUrl: string | null;
   downloadBytes: number;
+  sourceName?: string | null;
 }
 
 export type SignProvider = 'skyland' | 'skport';

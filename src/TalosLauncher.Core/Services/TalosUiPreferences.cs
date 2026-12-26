@@ -18,6 +18,7 @@ namespace TalosLauncher.Core.Services
         public bool PayloadOnboardingDismissed { get; set; } = false;
         public string LegacyImportCompletedAtUtc { get; set; } = "";
         public string AccentMode { get; set; } = "game"; // "game" | "endfield" | "arknights"
+        public string UpdateMirror { get; set; } = AppUpdateService.AutoMirrorId;
         public Dictionary<string, List<string>> ToolOrder { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, List<string>> HiddenBuiltInToolIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }

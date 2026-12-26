@@ -125,6 +125,8 @@ function timeoutFor(method: string): number {
     case 'dialog.pickImageFile':
     case 'dialog.pickVideoFile':
       return 60 * 60_000;
+    case 'app.checkUpdate':
+      return 60_000;
     case 'media.refresh':
     case 'payloads.checkIntegrity':
     case 'games.refreshStatus':

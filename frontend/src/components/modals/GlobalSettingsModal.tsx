@@ -208,7 +208,11 @@ export function GlobalSettingsModal() {
             />
           )}
           {tab === 'about' && (
-            <AboutTab appVersion={settings.appVersion} showError={showError} />
+            <AboutTab
+              settings={settings}
+              updateSettings={updateSettings}
+              showError={showError}
+            />
           )}
         </div>
       </div>

@@ -3,10 +3,15 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using TalosLauncher.Core.Services;
+using XelLauncher.Models;
 using Xunit;
 
 namespace TalosLauncher.Core.Tests
@@ -209,7 +214,232 @@ namespace TalosLauncher.Core.Tests
             }
         }
 
-        private static string ReleaseJson(string tag, bool preRelease = false, string owner = "Owner")
+        [Fact]
+        public void ResolveEndpointsPrioritizesMirrorsAndFallsBackToGitHub()
+        {
+            var mirrors = new[]
+            {
+                new AppUpdateService.UpdateMirrorEndpoint("m1", "M1", "", "https://m1.example/", true, true),
+                new AppUpdateService.UpdateMirrorEndpoint("m2", "M2", "", "https://m2.example/", true, true),
+                new AppUpdateService.UpdateMirrorEndpoint("m3", "M3", "", "https://m3.example/", false, true),
+            };
+
+            Assert.Equal(["m1", "m2", "direct"],
+                AppUpdateService.ResolveEndpoints("auto", forApi: true, mirrors).Select(m => m.Id));
+            Assert.Equal(["m1", "m2", "m3", "direct"],
+                AppUpdateService.ResolveEndpoints("auto", forApi: false, mirrors).Select(m => m.Id));
+            Assert.Equal(["m2", "m1", "m3", "direct"],
+                AppUpdateService.ResolveEndpoints("m2", forApi: false, mirrors).Select(m => m.Id));
+            Assert.Equal(["m3", "m1", "m2", "direct"],
+                AppUpdateService.ResolveEndpoints("m3", forApi: false, mirrors).Select(m => m.Id));
+            Assert.Equal(["m1", "m2", "direct"],
+                AppUpdateService.ResolveEndpoints("m3", forApi: true, mirrors).Select(m => m.Id));
+            Assert.Equal(["m2", "m1", "m3", "direct"],
+                AppUpdateService.ResolveEndpoints("auto", forApi: false, mirrors, preferredMirrorId: "m2").Select(m => m.Id));
+            Assert.Equal(["direct"],
+                AppUpdateService.ResolveEndpoints("direct", forApi: false, mirrors).Select(m => m.Id));
+            Assert.Equal(["m1", "m2", "direct"],
+                AppUpdateService.ResolveEndpoints("unknown-mirror", forApi: true, mirrors).Select(m => m.Id));
+        }
+
+        [Fact]
+        public async Task CheckAsyncPrioritizesMirrorsAndFallsBackToGitHub()
+        {
+            var mirrors = new[]
+            {
+                new AppUpdateService.UpdateMirrorEndpoint("m1", "Mirror 1", "", "https://m1.example/", true, true),
+                new AppUpdateService.UpdateMirrorEndpoint("m2", "Mirror 2", "", "https://m2.example/", true, true),
+                new AppUpdateService.UpdateMirrorEndpoint("m3", "Mirror 3", "", "https://m3.example/", true, true),
+            };
+            var releaseBody = ReleaseJson("v0.2.0");
+
+            // Case 1: m1 502, m2 HTML 200 -> m3 succeeds without hitting GitHub directly.
+            var calls = new List<string>();
+            using var handler1 = new StubHttpMessageHandler((req, _) =>
+            {
+                calls.Add(req.RequestUri.Host);
+                return Task.FromResult(req.RequestUri.Host switch
+                {
+                    "m1.example" => TextResponse(HttpStatusCode.BadGateway, "bad gateway"),
+                    "m2.example" => TextResponse(HttpStatusCode.OK, "<html>rate limited</html>", "text/html"),
+                    "m3.example" => TextResponse(HttpStatusCode.OK, releaseBody, "application/json"),
+                    _ => throw new InvalidOperationException($"Unexpected host: {req.RequestUri.Host}")
+                });
+            });
+            using var client1 = new HttpClient(handler1);
+            var service1 = new AppUpdateService(Repository, "0.1.0", client1, mirrors, () => "auto");
+            var info1 = await service1.CheckAsync();
+            Assert.True(info1.Available);
+            Assert.Equal("0.2.0", info1.LatestVersion);
+            Assert.Equal("Mirror 3", info1.SourceName);
+            Assert.Equal(["m1.example", "m2.example", "m3.example"], calls);
+
+            // Case 2: all mirrors fail -> GitHub Direct succeeds.
+            var calls2 = new List<string>();
+            using var handler2 = new StubHttpMessageHandler((req, _) =>
+            {
+                calls2.Add(req.RequestUri.Host);
+                return Task.FromResult(req.RequestUri.Host == "api.github.com"
+                    ? TextResponse(HttpStatusCode.OK, releaseBody, "application/json")
+                    : TextResponse(HttpStatusCode.ServiceUnavailable, "down"));
+            });
+            using var client2 = new HttpClient(handler2);
+            var service2 = new AppUpdateService(Repository, "0.1.0", client2, mirrors, () => "auto");
+            var info2 = await service2.CheckAsync();
+            Assert.True(info2.Available);
+            Assert.Equal("GitHub 直连", info2.SourceName);
+            Assert.Equal(["m1.example", "m2.example", "m3.example", "api.github.com"], calls2);
+        }
+
+        [Fact]
+        public async Task PrepareAsyncFallsBackAcrossMirrorsAndGitHubOnBadChecksumOrCorruptPackage()
+        {
+            var mirrors = new[]
+            {
+                new AppUpdateService.UpdateMirrorEndpoint("m1", "Mirror 1", "", "https://m1.example/", true, true),
+                new AppUpdateService.UpdateMirrorEndpoint("m2", "Mirror 2", "", "https://m2.example/", true, true),
+            };
+            using var archiveStream = CreateArchiveWith();
+            var validZip = archiveStream.ToArray();
+            var corruptZip = new byte[validZip.Length];
+            Array.Fill(corruptZip, (byte)0x55);
+            var validHex = Convert.ToHexString(SHA256.HashData(validZip));
+            var validChecksum = $"{validHex}  {Package}\n";
+            var releaseBody = ReleaseJson("v0.2.0", packageSize: validZip.Length, checksumSize: Encoding.UTF8.GetByteCount(validChecksum));
+
+            var stageRoot = Path.Combine(TestDataDirectory.Root, "talos-mirror-stage-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stageRoot);
+            var calls = new List<string>();
+            try
+            {
+                using var handler = new StubHttpMessageHandler((req, _) =>
+                {
+                    var uri = req.RequestUri;
+                    calls.Add($"{uri.Host}{uri.AbsolutePath}");
+
+                    if (uri.Host == "m1.example" && uri.AbsolutePath.Contains("api.github.com"))
+                        return Task.FromResult(TextResponse(HttpStatusCode.OK, releaseBody, "application/json"));
+                    if (uri.Host == "m1.example" && uri.AbsolutePath.EndsWith(".sha256", StringComparison.Ordinal))
+                        return Task.FromResult(TextResponse(HttpStatusCode.OK, "<html>invalid checksum</html>", "text/html"));
+                    if (uri.Host == "m2.example" && uri.AbsolutePath.EndsWith(".sha256", StringComparison.Ordinal))
+                        return Task.FromResult(TextResponse(HttpStatusCode.OK, validChecksum));
+                    if (uri.Host == "m2.example" && uri.AbsolutePath.EndsWith(".zip", StringComparison.Ordinal))
+                        return Task.FromResult(BytesResponse(HttpStatusCode.OK, corruptZip));
+                    if (uri.Host == "m1.example" && uri.AbsolutePath.EndsWith(".zip", StringComparison.Ordinal))
+                        return Task.FromResult(BytesResponse(HttpStatusCode.BadGateway, []));
+                    if (uri.Host == "github.com" && uri.AbsolutePath.EndsWith(".zip", StringComparison.Ordinal))
+                    {
+                        var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                        redirect.Headers.Location = new Uri($"https://release-assets.githubusercontent.com/{Package}");
+                        return Task.FromResult(redirect);
+                    }
+                    if (uri.Host == "release-assets.githubusercontent.com")
+                        return Task.FromResult(BytesResponse(HttpStatusCode.OK, validZip));
+
+                    throw new InvalidOperationException($"Unexpected request: {uri}");
+                });
+                using var client = new HttpClient(handler);
+                var service = new AppUpdateService(
+                    Repository,
+                    "0.1.0",
+                    client,
+                    mirrors,
+                    () => "auto",
+                    () => ("stage1", Path.Combine(stageRoot, "stage1")));
+                Directory.CreateDirectory(Path.Combine(stageRoot, "stage1"));
+
+                var prepared = await service.PrepareAsync();
+                Assert.True(prepared.Available);
+                Assert.Equal("0.2.0", prepared.LatestVersion);
+                Assert.Equal("GitHub 直连", prepared.SourceName);
+                Assert.True(File.Exists(Path.Combine(stageRoot, "stage1", "update.zip")));
+                Assert.Equal(validZip, File.ReadAllBytes(Path.Combine(stageRoot, "stage1", "update.zip")));
+                Assert.Contains("m1.example/https://github.com/Owner/TalosLauncher/releases/download/v0.2.0/" + Package + ".sha256", calls);
+                Assert.Contains("m2.example/https://github.com/Owner/TalosLauncher/releases/download/v0.2.0/" + Package + ".sha256", calls);
+                Assert.Contains("m2.example/https://github.com/Owner/TalosLauncher/releases/download/v0.2.0/" + Package, calls);
+                Assert.Contains("release-assets.githubusercontent.com/" + Package, calls);
+            }
+            finally
+            {
+                Directory.Delete(stageRoot, recursive: true);
+            }
+        }
+
+        [Fact]
+        public async Task RejectsUntrustedMirrorRedirectAndFallsBack()
+        {
+            var mirrors = new[]
+            {
+                new AppUpdateService.UpdateMirrorEndpoint("m1", "Mirror 1", "", "https://m1.example/", true, true),
+                new AppUpdateService.UpdateMirrorEndpoint("m2", "Mirror 2", "", "https://m2.example/", true, true),
+            };
+            var releaseBody = ReleaseJson("v0.2.0");
+            var calls = new List<string>();
+
+            using var handler = new StubHttpMessageHandler((req, _) =>
+            {
+                calls.Add(req.RequestUri.Host);
+                if (req.RequestUri.Host == "m1.example")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.MovedPermanently);
+                    redirect.Headers.Location = new Uri("https://untrusted.example.com/payload.json");
+                    return Task.FromResult(redirect);
+                }
+                if (req.RequestUri.Host == "m2.example")
+                    return Task.FromResult(TextResponse(HttpStatusCode.OK, releaseBody, "application/json"));
+                throw new InvalidOperationException($"Unexpected host: {req.RequestUri.Host}");
+            });
+            using var client = new HttpClient(handler);
+            var service = new AppUpdateService(Repository, "0.1.0", client, mirrors, () => "auto");
+
+            var info = await service.CheckAsync();
+            Assert.Equal("Mirror 2", info.SourceName);
+            Assert.Equal(["m1.example", "m2.example"], calls);
+        }
+
+        [Fact]
+        public async Task DirectModeSkipsMirrors()
+        {
+            var mirrors = new[]
+            {
+                new AppUpdateService.UpdateMirrorEndpoint("m1", "Mirror 1", "", "https://m1.example/", true, true),
+            };
+            var calls = new List<string>();
+            using var handler = new StubHttpMessageHandler((req, _) =>
+            {
+                calls.Add(req.RequestUri.Host);
+                return Task.FromResult(TextResponse(HttpStatusCode.OK, ReleaseJson("v0.2.0"), "application/json"));
+            });
+            using var client = new HttpClient(handler);
+            var service = new AppUpdateService(Repository, "0.1.0", client, mirrors, () => "direct");
+
+            var info = await service.CheckAsync();
+            Assert.Equal("GitHub 直连", info.SourceName);
+            Assert.Equal(["api.github.com"], calls);
+        }
+
+        [Fact]
+        public void SettingsServiceExposesUpdateMirrorOptionsAndNormalizesInvalidMode()
+        {
+            var settings = SettingsService.GetSettings(
+                isElevated: false,
+                new AppConfig(),
+                new TalosUiPreferencesData { UpdateMirror = "invalid-id" });
+
+            Assert.Equal("auto", settings.UpdateMirror);
+            Assert.NotEmpty(settings.UpdateMirrors);
+            Assert.Equal("auto", settings.UpdateMirrors[0].Id);
+            Assert.Equal("direct", settings.UpdateMirrors[^1].Id);
+            Assert.Contains(settings.UpdateMirrors, m => m.Id == "edgeone");
+            Assert.Contains(settings.UpdateMirrors, m => m.Id == "wget-la");
+        }
+
+        private static string ReleaseJson(
+            string tag,
+            bool preRelease = false,
+            string owner = "Owner",
+            long packageSize = 1024,
+            long checksumSize = 102)
         {
             var basePath = $"https://github.com/{owner}/TalosLauncher/releases/download/{tag}";
             return JsonSerializer.Serialize(new
@@ -219,10 +449,27 @@ namespace TalosLauncher.Core.Tests
                 prerelease = preRelease,
                 assets = new[]
                 {
-                    new { name = Package, browser_download_url = $"{basePath}/{Package}", size = 1024 },
-                    new { name = $"{Package}.sha256", browser_download_url = $"{basePath}/{Package}.sha256", size = 102 }
+                    new { name = Package, browser_download_url = $"{basePath}/{Package}", size = packageSize },
+                    new { name = $"{Package}.sha256", browser_download_url = $"{basePath}/{Package}.sha256", size = checksumSize }
                 }
             });
+        }
+
+        private static HttpResponseMessage TextResponse(HttpStatusCode status, string body, string mediaType = "text/plain") =>
+            new(status) { Content = new StringContent(body, Encoding.UTF8, mediaType) };
+
+        private static HttpResponseMessage BytesResponse(HttpStatusCode status, byte[] bytes)
+        {
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = bytes.Length;
+            return new HttpResponseMessage(status) { Content = content };
+        }
+
+        private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
+            : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                handler(request, cancellationToken);
         }
 
         private static MemoryStream CreateArchiveWith(string extraEntry = null)

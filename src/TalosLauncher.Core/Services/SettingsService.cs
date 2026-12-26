@@ -24,6 +24,7 @@ namespace TalosLauncher.Core.Services
         public bool? GameDataExpanded { get; set; }
         public bool? UseHardLink { get; set; }
         public string AccentMode { get; set; }
+        public string UpdateMirror { get; set; }
         public bool? EnableVideoBackground { get; set; }
         public bool? LowResourceMode { get; set; }
         public bool? RequireAdminOnStartup { get; set; }
@@ -56,6 +57,8 @@ namespace TalosLauncher.Core.Services
                 GameDataExpanded = cfg.GameDataExpanded,
                 UseHardLink = cfg.UseHardLink,
                 AccentMode = prefs.AccentMode ?? "game",
+                UpdateMirror = AppUpdateService.NormalizeMirrorMode(prefs.UpdateMirror),
+                UpdateMirrors = AppUpdateService.GetMirrorOptions(),
                 EnableVideoBackground = prefs.EnableVideoBackground,
                 LowResourceMode = prefs.LowResourceMode,
                 RequireAdminOnStartup = prefs.RequireAdminOnStartup,
@@ -82,6 +85,7 @@ namespace TalosLauncher.Core.Services
                 req.ArchiveLauncherImages.HasValue || req.HideToolSidebar.HasValue ||
                 req.ShowGameData.HasValue || req.GameDataExpanded.HasValue || req.UseHardLink.HasValue;
             var updatePreferences = !string.IsNullOrWhiteSpace(req.AccentMode) ||
+                !string.IsNullOrWhiteSpace(req.UpdateMirror) ||
                 req.EnableVideoBackground.HasValue || req.LowResourceMode.HasValue || req.RequireAdminOnStartup.HasValue ||
                 req.PayloadOnboardingDismissed.HasValue || req.SelectedIconName != null;
 
@@ -107,6 +111,8 @@ namespace TalosLauncher.Core.Services
             {
                 if (!string.IsNullOrWhiteSpace(req.AccentMode))
                     prefs.AccentMode = req.AccentMode.Trim();
+                if (!string.IsNullOrWhiteSpace(req.UpdateMirror))
+                    prefs.UpdateMirror = AppUpdateService.NormalizeMirrorMode(req.UpdateMirror);
                 if (req.EnableVideoBackground.HasValue)
                     prefs.EnableVideoBackground = req.EnableVideoBackground.Value;
                 if (req.LowResourceMode.HasValue)

@@ -240,6 +240,13 @@ namespace TalosLauncher.Core.Models
         public List<string> Warnings { get; set; } = new();
     }
 
+    public sealed class UpdateMirrorOptionDto
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Description { get; set; } = "";
+    }
+
     public sealed class AppSettingsDto
     {
         public string Language { get; set; } = "zh-CN";
@@ -254,6 +261,8 @@ namespace TalosLauncher.Core.Models
         public bool GameDataExpanded { get; set; }
         public bool UseHardLink { get; set; }
         public string AccentMode { get; set; } = "game";
+        public string UpdateMirror { get; set; } = "auto";
+        public List<UpdateMirrorOptionDto> UpdateMirrors { get; set; } = new();
         public bool EnableVideoBackground { get; set; } = true;
         public bool LowResourceMode { get; set; }
         public bool RequireAdminOnStartup { get; set; }

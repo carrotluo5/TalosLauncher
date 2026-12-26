@@ -80,7 +80,19 @@ const PREVIEW_ARKNIGHTS_COVER =
 let mockShowGameData = true;
 let mockVideoEnabled = true;
 let mockLowResourceMode = false;
+let mockUpdateMirror = 'auto';
 let mockGameDataExpanded = false;
+
+const PREVIEW_UPDATE_MIRRORS = [
+  { id: 'auto', name: '自动优选（推荐）', description: '默认优先使用内置加速镜像，失败时自动切换并以 GitHub 直连兜底' },
+  { id: 'edgeone', name: 'gh-proxy (EdgeOne)', description: '默认首选，支持更新检查与下载加速' },
+  { id: 'wget-la', name: 'wget.la', description: '独立节点，支持更新检查与下载加速' },
+  { id: 'hk', name: 'gh-proxy (香港)', description: '香港节点，支持更新检查与下载加速' },
+  { id: 'gh-proxy', name: 'gh-proxy (主站)', description: '主站节点，支持更新检查与下载加速' },
+  { id: 'ghproxy-net', name: 'ghproxy.net', description: '备用下载镜像（检查更新仍走支持 API 的源或直连）' },
+  { id: 'ghproxy-vip', name: 'ghproxy.vip', description: '备用下载镜像（检查更新仍走支持 API 的源或直连）' },
+  { id: 'direct', name: '仅 GitHub 直连', description: '跳过加速镜像，直接连接 GitHub 官方源' },
+];
 const mockRunningGames = new Set<string>();
 const mockRoleIdx: Record<string, number> = { Endfield: 0, Arknights: 0 };
 
@@ -533,6 +545,8 @@ export function mockRpc(method: string, params?: Record<string, unknown>): unkno
         gameDataExpanded: mockGameDataExpanded,
         useHardLink: false,
         accentMode: 'game',
+        updateMirror: mockUpdateMirror,
+        updateMirrors: PREVIEW_UPDATE_MIRRORS,
         enableVideoBackground: mockVideoEnabled,
         requireAdminOnStartup: true,
         payloadOnboardingDismissed: mockPayloadOnboardingDismissed,
@@ -801,10 +815,17 @@ export function mockRpc(method: string, params?: Record<string, unknown>): unkno
     if (typeof params?.payloadOnboardingDismissed === 'boolean') {
       mockPayloadOnboardingDismissed = params.payloadOnboardingDismissed;
     }
+    if (typeof params?.updateMirror === 'string') {
+      mockUpdateMirror = PREVIEW_UPDATE_MIRRORS.some((m) => m.id === params.updateMirror)
+        ? params.updateMirror
+        : 'auto';
+    }
     const base = (mockRpc('app.getBootState') as BootStateDto).settings;
     return {
       ...base,
       ...params,
+      updateMirror: mockUpdateMirror,
+      updateMirrors: PREVIEW_UPDATE_MIRRORS,
       showGameData: mockShowGameData,
       gameDataExpanded: mockGameDataExpanded,
       payloadOnboardingDismissed: mockPayloadOnboardingDismissed,
