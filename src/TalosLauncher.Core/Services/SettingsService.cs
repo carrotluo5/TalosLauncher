@@ -19,6 +19,7 @@ namespace TalosLauncher.Core.Services
         public bool? MinimizeToTray { get; set; }
         public bool? CheckGameUpdates { get; set; }
         public bool? ArchiveLauncherImages { get; set; }
+        public bool? ProtectBiliAccountCache { get; set; }
         public bool? HideToolSidebar { get; set; }
         public bool? ShowGameData { get; set; }
         public bool? GameDataExpanded { get; set; }
@@ -52,6 +53,7 @@ namespace TalosLauncher.Core.Services
                 MinimizeToTray = cfg.MinimizeToTray,
                 CheckGameUpdates = cfg.CheckGameUpdates,
                 ArchiveLauncherImages = cfg.ArchiveLauncherImages,
+                ProtectBiliAccountCache = prefs.ProtectBiliAccountCache,
                 HideToolSidebar = cfg.HideToolSidebar,
                 ShowGameData = cfg.ShowGameData,
                 GameDataExpanded = cfg.GameDataExpanded,
@@ -86,6 +88,7 @@ namespace TalosLauncher.Core.Services
                 req.ShowGameData.HasValue || req.GameDataExpanded.HasValue || req.UseHardLink.HasValue;
             var updatePreferences = !string.IsNullOrWhiteSpace(req.AccentMode) ||
                 !string.IsNullOrWhiteSpace(req.UpdateMirror) ||
+                req.ProtectBiliAccountCache.HasValue ||
                 req.EnableVideoBackground.HasValue || req.LowResourceMode.HasValue || req.RequireAdminOnStartup.HasValue ||
                 req.PayloadOnboardingDismissed.HasValue || req.SelectedIconName != null;
 
@@ -113,6 +116,8 @@ namespace TalosLauncher.Core.Services
                     prefs.AccentMode = req.AccentMode.Trim();
                 if (!string.IsNullOrWhiteSpace(req.UpdateMirror))
                     prefs.UpdateMirror = AppUpdateService.NormalizeMirrorMode(req.UpdateMirror);
+                if (req.ProtectBiliAccountCache.HasValue)
+                    prefs.ProtectBiliAccountCache = req.ProtectBiliAccountCache.Value;
                 if (req.EnableVideoBackground.HasValue)
                     prefs.EnableVideoBackground = req.EnableVideoBackground.Value;
                 if (req.LowResourceMode.HasValue)

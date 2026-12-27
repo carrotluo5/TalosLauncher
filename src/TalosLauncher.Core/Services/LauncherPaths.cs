@@ -36,6 +36,8 @@ namespace TalosLauncher.Core.Services
 
         public static string GameCoversDir => Path.Combine(DefaultConfigDir, "GameCovers");
 
+        public static string BiliAccountVaultDir => Path.Combine(DefaultConfigDir, "BiliAccountVault");
+
         public static string LogsDir { get; private set; } = Path.Combine(
             Path.GetDirectoryName(Environment.ProcessPath ?? AppBaseDir) ?? AppBaseDir,
             "logs");

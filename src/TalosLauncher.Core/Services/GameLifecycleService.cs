@@ -234,6 +234,25 @@ namespace TalosLauncher.Core.Services
                 if (accountState.Supported && accountState.Enabled)
                     accountDetection = Account.BeginDetection(canonical);
 
+                BiliCacheSession biliSession = null;
+                if (BilibiliAccountVaultService.IsSupportedChannel(canonical))
+                {
+                    try
+                    {
+                        var biliResult = BilibiliAccountVaultService.PrepareBeforeLaunch(canonical);
+                        if (biliResult.Action == BiliVaultAction.Restored)
+                        {
+                            ToastRequested?.Invoke("info",
+                                $"检测到 B服本地账号缓存丢失，已自动恢复 {biliResult.AccountRowCount} 个已保存账号。");
+                        }
+                        biliSession = BilibiliAccountVaultService.CaptureTempBaseline();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogHelper.LogError(ex, $"BiliAccountVault.PrepareBeforeLaunch({canonical})");
+                    }
+                }
+
                 EmitProgress(canonical, "launch", "starting", Localizer.GetRequiredString("App.Game.WaitingProcess"));
                 Process gameProc = await GameLauncher.StartArknightsAsync(launchPath, canonical).ConfigureAwait(false);
 
@@ -281,7 +300,7 @@ namespace TalosLauncher.Core.Services
                 {
                     if (latestCfg.HideToTrayOnLaunch)
                         PostLaunchWindowActionRequested?.Invoke("hideToTray");
-                    _ = WatchProcessExitAsync(gameProc, canonical, restoreFromTray: latestCfg.HideToTrayOnLaunch);
+                    _ = WatchProcessExitAsync(gameProc, canonical, restoreFromTray: latestCfg.HideToTrayOnLaunch, biliSession);
                 }
             }
             catch (MissingServerPayloadException ex)
@@ -856,7 +875,11 @@ namespace TalosLauncher.Core.Services
             }
         }
 
-        private static async Task WatchProcessExitAsync(Process process, string iconName, bool restoreFromTray)
+        private static async Task WatchProcessExitAsync(
+            Process process,
+            string iconName,
+            bool restoreFromTray,
+            BiliCacheSession biliSession = null)
         {
             using (process)
             {
@@ -864,6 +887,18 @@ namespace TalosLauncher.Core.Services
                 {
                     await process.WaitForExitAsync().ConfigureAwait(false);
                     GamePlaytime.FinishExited();
+                    if (BilibiliAccountVaultService.IsSupportedChannel(iconName))
+                    {
+                        try
+                        {
+                            await Task.Delay(500).ConfigureAwait(false);
+                            BilibiliAccountVaultService.BackupAfterExit(iconName, biliSession);
+                        }
+                        catch (Exception ex)
+                        {
+                            LogHelper.LogError(ex, $"BiliAccountVault.BackupAfterExit({iconName})");
+                        }
+                    }
                     if (restoreFromTray)
                         RestoreWindowRequested?.Invoke();
                     await GameStatusService.RefreshStatusAsync(iconName, CancellationToken.None).ConfigureAwait(false);

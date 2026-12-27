@@ -217,9 +217,9 @@ third_party/
 | `XELLAUNCHER_CONFIG_DIR` | Env var | Locked to `%LocalAppData%\TalosLauncher` by `LauncherPaths` & `Program.Main` |
 | App configuration | Path | `%LocalAppData%\TalosLauncher\config.json` (plus `.bak` backup) |
 | Playtime statistics | Path | `%LocalAppData%\TalosLauncher\playtime.json` (plus `.bak` backup and `.corrupt-*` quarantine) |
-| Cached assets & WebView2 | Paths | `%LocalAppData%\TalosLauncher\{GameCovers,CustomMedia,CustomToolIcons,WebView2}` |
+| Cached assets & WebView2 | Paths | `%LocalAppData%\TalosLauncher\{GameCovers,CustomMedia,CustomToolIcons,BiliAccountVault,WebView2}` |
 | Runtime logs | Paths | `<ExeDir>\logs\app.log` and `<ExeDir>\logs\update.log` (`D:\Talos\logs\` when test-deployed) |
-| UI preferences | Path | `%LocalAppData%\TalosLauncher\talos-ui.json` |
+| UI preferences | Path | `%LocalAppData%\TalosLauncher\talos-ui.json` (`UpdateMirror`, `ProtectBiliAccountCache`, etc.) |
 | Channel payloads | Path | `<ExeDir>\load\`, including local Steam payloads in `load\EndSteam` |
 | Application update stage | Path | `<ExeDir>\.talos-update-<id>\`, which contains the verified package, worker and rollback files |
 

@@ -65,6 +65,12 @@ export function GeneralTab({
           checked={settings.archiveLauncherImages}
           onChange={(v) => void updateSettings({ archiveLauncherImages: v })}
         />
+        <SettingsToggle
+          title="自动备份并恢复 B服本地账号缓存"
+          checked={settings.protectBiliAccountCache}
+          onChange={(v) => void updateSettings({ protectBiliAccountCache: v })}
+          description="自动将 B站 SDK 存放在系统临时目录中的账号库持久化备份到启动器目录，防止清理临时文件导致 B服历史账号丢失。"
+        />
       </SettingsGroup>
 
       <div className="flex flex-wrap gap-2">

@@ -80,6 +80,7 @@ const PREVIEW_ARKNIGHTS_COVER =
 let mockShowGameData = true;
 let mockVideoEnabled = true;
 let mockLowResourceMode = false;
+let mockProtectBiliAccountCache = true;
 let mockUpdateMirror = 'auto';
 let mockGameDataExpanded = false;
 
@@ -540,6 +541,7 @@ export function mockRpc(method: string, params?: Record<string, unknown>): unkno
         minimizeToTray: false,
         checkGameUpdates: true,
         archiveLauncherImages: false,
+        protectBiliAccountCache: mockProtectBiliAccountCache,
         hideToolSidebar: false,
         showGameData: mockShowGameData,
         gameDataExpanded: mockGameDataExpanded,
@@ -815,6 +817,9 @@ export function mockRpc(method: string, params?: Record<string, unknown>): unkno
     if (typeof params?.payloadOnboardingDismissed === 'boolean') {
       mockPayloadOnboardingDismissed = params.payloadOnboardingDismissed;
     }
+    if (typeof params?.protectBiliAccountCache === 'boolean') {
+      mockProtectBiliAccountCache = params.protectBiliAccountCache;
+    }
     if (typeof params?.updateMirror === 'string') {
       mockUpdateMirror = PREVIEW_UPDATE_MIRRORS.some((m) => m.id === params.updateMirror)
         ? params.updateMirror
@@ -826,6 +831,7 @@ export function mockRpc(method: string, params?: Record<string, unknown>): unkno
       ...params,
       updateMirror: mockUpdateMirror,
       updateMirrors: PREVIEW_UPDATE_MIRRORS,
+      protectBiliAccountCache: mockProtectBiliAccountCache,
       showGameData: mockShowGameData,
       gameDataExpanded: mockGameDataExpanded,
       payloadOnboardingDismissed: mockPayloadOnboardingDismissed,

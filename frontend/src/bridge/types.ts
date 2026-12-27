@@ -264,6 +264,7 @@ export interface AppSettingsDto {
   minimizeToTray: boolean;
   checkGameUpdates: boolean;
   archiveLauncherImages: boolean;
+  protectBiliAccountCache: boolean;
   hideToolSidebar: boolean;
   showGameData: boolean;
   gameDataExpanded: boolean;

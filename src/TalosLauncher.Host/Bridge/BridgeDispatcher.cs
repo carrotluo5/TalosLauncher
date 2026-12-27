@@ -104,7 +104,14 @@ namespace TalosLauncher.Host.Bridge
             if (method == "app.installUpdate")
                 _ = _window.Dispatcher.BeginInvoke(_window.ForceQuit);
             else if (method == "app.getBootState" && Interlocked.Exchange(ref _startupMaintenanceStarted, 1) == 0)
-                _ = Task.Run(_appUpdates.CompleteSuccessfulStartup);
+            {
+                _ = Task.Run(() =>
+                {
+                    _appUpdates.CompleteSuccessfulStartup();
+                    try { BilibiliAccountVaultService.BackupKnownOnStartup(); }
+                    catch (Exception ex) { LogHelper.LogError(ex, "BiliAccountVault.StartupBackup"); }
+                });
+            }
         }
 
         private void PostToWebView(string json)

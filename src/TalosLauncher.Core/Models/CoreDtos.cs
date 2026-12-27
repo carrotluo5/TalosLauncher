@@ -256,6 +256,7 @@ namespace TalosLauncher.Core.Models
         public bool MinimizeToTray { get; set; }
         public bool CheckGameUpdates { get; set; }
         public bool ArchiveLauncherImages { get; set; }
+        public bool ProtectBiliAccountCache { get; set; } = true;
         public bool HideToolSidebar { get; set; }
         public bool ShowGameData { get; set; } = true;
         public bool GameDataExpanded { get; set; }
