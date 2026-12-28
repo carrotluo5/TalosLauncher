@@ -1,14 +1,13 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { PlaytimePill } from '@launcher-kit/ui';
 import {
   Activity,
   BarChart3,
   Award,
   CalendarCheck,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   HelpCircle,
   KeyRound,
   RefreshCw,
@@ -42,17 +41,12 @@ export function GameDataPanel() {
   if (!dash) {
     if (!playtime) return null;
     return (
-      <button
-        type="button"
-        data-testid="playtime-pill"
+      <PlaytimePill
+        text={playtime}
         title="重新加载游戏数据面板"
         onClick={() => void loadDashboard(selectedIconName)}
-        className="hg-glass-btn flex h-9 items-center gap-2 rounded-full px-3.5 text-xs font-medium text-white shadow-lg"
-      >
-        <Clock className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-        <span className="whitespace-nowrap font-mono-tech">{playtime}</span>
-        <RefreshCw className="h-3.5 w-3.5 text-zinc-300" />
-      </button>
+        trailing={<RefreshCw className="h-3.5 w-3.5 shrink-0 text-zinc-300" />}
+      />
     );
   }
   if (!dash.visible) return null;
@@ -74,22 +68,12 @@ export function GameDataPanel() {
   return (
     <div className="relative z-30">
       {/* Compact uniform top-right playtime pill */}
-      <button
-        type="button"
-        data-testid="playtime-pill"
+      <PlaytimePill
+        text={summaryText}
+        expandable
+        expanded={expanded}
         onClick={() => void setDashboardExpanded(selectedIconName, !expanded)}
-        aria-expanded={expanded}
-        title={expanded ? '收起游戏数据面板' : '展开游戏数据面板'}
-        className="hg-glass-btn flex h-9 items-center gap-2 overflow-hidden rounded-full px-3.5 text-xs font-medium text-white shadow-lg"
-      >
-        <Clock className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-        <span className="whitespace-nowrap font-mono-tech">{summaryText}</span>
-        <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-zinc-300 transition-transform duration-200 ${
-            expanded ? 'rotate-180' : ''
-          }`}
-        />
-      </button>
+      />
 
       {/* Animated floating dropdown card (no redundant playtime row or close button) */}
       <AnimatePresence>

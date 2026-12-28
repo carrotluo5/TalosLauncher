@@ -16,7 +16,7 @@ import {
   type GlobalSettingsTab,
 } from '../../store/useLauncherStore';
 import { summarizePayloadUpdate } from '../../utils/payloadUpdates';
-import { ModalShell } from './ModalShell';
+import { SettingsModalLayout, type SettingsTabSpec } from '@launcher-kit/ui';
 import { AboutTab } from './globalSettings/AboutTab';
 import { AppearanceTab } from './globalSettings/AppearanceTab';
 import { GeneralTab } from './globalSettings/GeneralTab';
@@ -24,7 +24,7 @@ import { LogsTab } from './globalSettings/LogsTab';
 import { MigrationTab } from './globalSettings/MigrationTab';
 import { PayloadsTab } from './globalSettings/PayloadsTab';
 
-const TABS: { id: GlobalSettingsTab; label: string; icon: typeof Settings }[] = [
+const TABS: SettingsTabSpec<GlobalSettingsTab>[] = [
   { id: 'general', label: '常规设置', icon: Settings },
   { id: 'payloads', label: '切服资源 (load/)', icon: Database },
   { id: 'migration', label: 'Xel 数据迁移', icon: ArrowDownToLine },
@@ -122,100 +122,71 @@ export function GlobalSettingsModal() {
   };
 
   return (
-    <ModalShell
+    <SettingsModalLayout
       title="设置"
       widthClass="w-[860px]"
+      tabs={TABS}
+      activeTab={tab}
+      onSelectTab={(next) => openModal('globalSettings', next)}
       onClose={closeModal}
     >
-      <div className="flex h-[min(500px,calc(85vh_-_108px))] flex-col gap-4 sm:flex-row">
-        {/* Left Tab Rail */}
-        <nav className="flex shrink-0 gap-1 overflow-x-auto sm:w-44 sm:flex-col sm:border-r sm:border-white/10 sm:pr-4">
-          {TABS.map((t) => {
-            const Icon = t.icon;
-            const active = t.id === tab;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => openModal('globalSettings', t.id)}
-                className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium leading-5 transition-colors ${
-                  active
-                    ? 'bg-white/10 text-white'
-                    : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
-                }`}
-              >
-                <Icon
-                  className="h-4 w-4 shrink-0"
-                  style={active ? { color: 'var(--accent)' } : undefined}
-                />
-                <span className="whitespace-nowrap">{t.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Right Content */}
-        <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]">
-          {tab === 'general' && (
-            <GeneralTab
-              settings={settings}
-              windowState={windowState}
-              updateSettings={updateSettings}
-              showError={showError}
-            />
-          )}
-          {tab === 'payloads' && (
-            <PayloadsTab
-              payloads={payloads}
-              payloadProgress={payloadProgress}
-              payloadUpdating={payloadUpdating}
-              importing={importing}
-              automatic={automatic}
-              payloadBusy={payloadBusy}
-              failedTargets={failedTargets}
-              onImportFolder={handleImportPayloadsFolder}
-              onUpdateTargets={handleUpdateAllPayloads}
-              onCancel={cancelPayloads}
-              onSetAutoUpdate={setPayloadAutoUpdate}
-              showError={showError}
-            />
-          )}
-          {tab === 'migration' && (
-            <MigrationTab
-              migration={migration}
-              migLoadPath={migLoadPath}
-              onChangeLoadPath={setCustomLoadPath}
-              migBusy={migBusy}
-              payloadBusy={payloadBusy}
-              onRunMigration={handleMigrationRun}
-              showError={showError}
-            />
-          )}
-          {tab === 'appearance' && (
-            <AppearanceTab
-              settings={settings}
-              updateSettings={updateSettings}
-            />
-          )}
-          {tab === 'logs' && (
-            <LogsTab
-              logsDir={settings.logsDir}
-              logsText={logsText}
-              onRefresh={() => refreshLogs((revision) => revision + 1)}
-              onCopied={() => pushToast('success', '日志已复制到剪贴板。')}
-              showError={showError}
-            />
-          )}
-          {tab === 'about' && (
-            <AboutTab
-              settings={settings}
-              updateSettings={updateSettings}
-              showError={showError}
-            />
-          )}
-        </div>
-      </div>
-    </ModalShell>
+      {tab === 'general' && (
+        <GeneralTab
+          settings={settings}
+          windowState={windowState}
+          updateSettings={updateSettings}
+          showError={showError}
+        />
+      )}
+      {tab === 'payloads' && (
+        <PayloadsTab
+          payloads={payloads}
+          payloadProgress={payloadProgress}
+          payloadUpdating={payloadUpdating}
+          importing={importing}
+          automatic={automatic}
+          payloadBusy={payloadBusy}
+          failedTargets={failedTargets}
+          onImportFolder={handleImportPayloadsFolder}
+          onUpdateTargets={handleUpdateAllPayloads}
+          onCancel={cancelPayloads}
+          onSetAutoUpdate={setPayloadAutoUpdate}
+          showError={showError}
+        />
+      )}
+      {tab === 'migration' && (
+        <MigrationTab
+          migration={migration}
+          migLoadPath={migLoadPath}
+          onChangeLoadPath={setCustomLoadPath}
+          migBusy={migBusy}
+          payloadBusy={payloadBusy}
+          onRunMigration={handleMigrationRun}
+          showError={showError}
+        />
+      )}
+      {tab === 'appearance' && (
+        <AppearanceTab
+          settings={settings}
+          updateSettings={updateSettings}
+        />
+      )}
+      {tab === 'logs' && (
+        <LogsTab
+          logsDir={settings.logsDir}
+          logsText={logsText}
+          onRefresh={() => refreshLogs((revision) => revision + 1)}
+          onCopied={() => pushToast('success', '日志已复制到剪贴板。')}
+          showError={showError}
+        />
+      )}
+      {tab === 'about' && (
+        <AboutTab
+          settings={settings}
+          updateSettings={updateSettings}
+          showError={showError}
+        />
+      )}
+    </SettingsModalLayout>
   );
 }

@@ -1,3 +1,4 @@
+import { SettingsToggle } from '@launcher-kit/ui';
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -277,37 +278,27 @@ export function SignHubModal() {
 
         {/* Auto-sign switches */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
-            <div>
-              <div className="text-xs font-semibold text-white">启动器打开时每日自动签到</div>
-              <div className="text-[11px] text-zinc-400">每天首次打开 TalosLauncher 自动完成全部绑定号签到</div>
-            </div>
-            <input
-              type="checkbox"
+          <div className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+            <SettingsToggle
+              title="启动器打开时每日自动签到"
+              description="每天首次打开 TalosLauncher 自动完成全部绑定号签到"
               checked={Boolean(activeState?.signEnabled)}
-              onChange={(e) =>
-                void updateSignSettings(signTab, { signEnabled: e.target.checked })
+              onChange={(checked) =>
+                void updateSignSettings(signTab, { signEnabled: checked })
               }
-              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
             />
-          </label>
+          </div>
 
-          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
-            <div>
-              <div className="text-xs font-semibold text-white">开机后台静默自动签到</div>
-              <div className="text-[11px] text-zinc-400">
-                写入当前用户开机自启并附带 {signTab === 'skyland' ? '--skyland-auto-sign' : '--skport-auto-sign'}
-              </div>
-            </div>
-            <input
-              type="checkbox"
+          <div className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+            <SettingsToggle
+              title="开机后台静默自动签到"
+              description={`写入当前用户开机自启并附带 ${signTab === 'skyland' ? '--skyland-auto-sign' : '--skport-auto-sign'}`}
               checked={Boolean(activeState?.startupSignEnabled)}
-              onChange={(e) =>
-                void updateSignSettings(signTab, { startupSignEnabled: e.target.checked })
+              onChange={(checked) =>
+                void updateSignSettings(signTab, { startupSignEnabled: checked })
               }
-              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
             />
-          </label>
+          </div>
         </div>
 
         {/* 2-Column Main Area */}

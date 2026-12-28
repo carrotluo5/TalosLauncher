@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SettingsGroup, SettingsToggle } from '@launcher-kit/ui';
 import { FolderOpen, ShieldCheck, Trash2, Video } from 'lucide-react';
 import { rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
@@ -148,52 +149,42 @@ export function GameSettingsModal() {
         </div>
 
         {/* Toggles */}
-        <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-4">
+        <SettingsGroup>
           {game.supportsAccountSwitch && (
-            <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div className="text-sm font-medium text-white">多账号切换</div>
-              <input
-                type="checkbox"
-                checked={accountSwitch}
-                onChange={(e) => setAccountSwitch(e.target.checked)}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-            </label>
+            <SettingsToggle
+              title="多账号切换"
+              checked={accountSwitch}
+              onChange={setAccountSwitch}
+            />
           )}
 
           {(game.iconName === 'Arknights' || game.iconName === 'BiliArknights') && (
-            <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div className="text-sm font-medium text-white">独立渠道客户端</div>
-              <input
-                type="checkbox"
-                checked={independentClient}
-                onChange={(e) => setIndependentClient(e.target.checked)}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-            </label>
+            <SettingsToggle
+              title="独立渠道客户端"
+              checked={independentClient}
+              onChange={setIndependentClient}
+            />
           )}
 
-          <div className="flex flex-col gap-2">
-            <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div className="text-sm font-medium text-white">自定义启动参数</div>
-              <input
-                type="checkbox"
-                checked={customArgsEnabled}
-                onChange={(e) => setCustomArgsEnabled(e.target.checked)}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-            </label>
+          <div className="flex flex-col">
+            <SettingsToggle
+              title="自定义启动参数"
+              checked={customArgsEnabled}
+              onChange={setCustomArgsEnabled}
+            />
             {customArgsEnabled && (
-              <input
-                type="text"
-                value={customArgs}
-                onChange={(e) => setCustomArgs(e.target.value)}
-                placeholder="例如 -popupwindow -screen-width 1920"
-                className="rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40 font-mono-tech"
-              />
+              <div className="px-3.5 pb-3">
+                <input
+                  type="text"
+                  value={customArgs}
+                  onChange={(e) => setCustomArgs(e.target.value)}
+                  placeholder="例如 -popupwindow -screen-width 1920"
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 font-mono-tech text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                />
+              </div>
             )}
           </div>
-        </div>
+        </SettingsGroup>
 
         {/* Custom dynamic video background */}
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.025] p-4">

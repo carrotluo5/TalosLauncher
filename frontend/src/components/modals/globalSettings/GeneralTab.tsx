@@ -1,7 +1,59 @@
+import {
+  closeActionToPatch,
+  postLaunchActionToPatch,
+  resolvePostLaunchAction,
+  trayVisibilityToPatch,
+  type CloseWindowAction,
+  type PostLaunchAction,
+} from '@launcher-kit/ui';
 import { FolderOpen, ShieldAlert } from 'lucide-react';
 import { rpc } from '../../../bridge/client';
 import type { AppSettingsDto, WindowStateDto } from '../../../bridge/types';
-import { SettingsGroup, SettingsToggle } from './SettingsControls';
+import {
+  SettingsActionRow,
+  SettingsGroup,
+  SettingsSegmented,
+  SettingsToggle,
+} from './SettingsControls';
+
+const POST_LAUNCH_OPTIONS: ReadonlyArray<{
+  value: PostLaunchAction;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'keep',
+    label: '保持窗口',
+    description: '启动游戏后保留启动器窗口，继续计时与后台下载任务。',
+  },
+  {
+    value: 'tray',
+    label: '隐藏至托盘',
+    description: '启动游戏后隐藏至系统托盘，游戏退出后自动恢复（自动开启托盘图标）。',
+  },
+  {
+    value: 'close',
+    label: '退出启动器',
+    description: '启动游戏后退出启动器，退出后将停止本地时长统计与后台下载。',
+  },
+];
+
+const CLOSE_OPTIONS: ReadonlyArray<{
+  value: CloseWindowAction;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'exit',
+    label: '直接退出',
+    description: '点击关闭按钮时直接退出启动器。',
+  },
+  {
+    value: 'tray',
+    label: '最小化到托盘',
+    description: '点击关闭按钮时隐藏至系统托盘继续驻留（自动开启托盘图标）。',
+  },
+];
 
 export function GeneralTab({
   settings,
@@ -14,9 +66,17 @@ export function GeneralTab({
   updateSettings: (patch: Partial<AppSettingsDto>) => Promise<void>;
   showError: (err: unknown) => void;
 }) {
+  const postLaunch = resolvePostLaunchAction(
+    settings.hideToTrayOnLaunch,
+    settings.closeAfterLaunch,
+  );
+  const closeAction: CloseWindowAction = settings.minimizeToTray ? 'tray' : 'exit';
+  const dirBtnClass =
+    'flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12';
+
   return (
     <div className="flex flex-col gap-3.5">
-      <SettingsGroup title="游戏运行">
+      <SettingsGroup title="游戏与账号运行">
         <SettingsToggle
           title="共用目录启用硬链接运行时"
           checked={settings.useHardLink}
@@ -28,43 +88,6 @@ export function GeneralTab({
           onChange={(v) => void updateSettings({ lowResourceMode: v })}
           description="切出启动器时暂停视频和轮播，最小化后尝试挂起页面。下载和计时继续。"
         />
-      </SettingsGroup>
-
-      <SettingsGroup title="启动与托盘">
-        <SettingsToggle
-          title="启动时请求管理员权限 (UAC)"
-          checked={settings.requireAdminOnStartup}
-          onChange={(v) => void updateSettings({ requireAdminOnStartup: v })}
-          badge="重启生效"
-        />
-        <SettingsToggle
-          title="启动游戏后隐藏至托盘"
-          checked={settings.hideToTrayOnLaunch}
-          onChange={(v) => void updateSettings({ hideToTrayOnLaunch: v })}
-        />
-        <SettingsToggle
-          title="启动游戏后关闭启动器"
-          checked={settings.closeAfterLaunch}
-          onChange={(v) => void updateSettings({ closeAfterLaunch: v })}
-        />
-        <SettingsToggle
-          title="关闭窗口时最小化到托盘"
-          checked={settings.minimizeToTray}
-          onChange={(v) =>
-            void updateSettings({
-              minimizeToTray: v,
-              showTrayIcon: v || settings.showTrayIcon,
-            })
-          }
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title="本地资源">
-        <SettingsToggle
-          title="归档官方封面与公告横幅"
-          checked={settings.archiveLauncherImages}
-          onChange={(v) => void updateSettings({ archiveLauncherImages: v })}
-        />
         <SettingsToggle
           title="自动备份并恢复 B服本地账号缓存"
           checked={settings.protectBiliAccountCache}
@@ -73,34 +96,83 @@ export function GeneralTab({
         />
       </SettingsGroup>
 
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
-          className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
-        >
-          <FolderOpen className="h-3.5 w-3.5" />
-          <span>配置目录</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => void rpc('settings.openDir', { kind: 'payloads' }).catch(showError)}
-          className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
-        >
-          <FolderOpen className="h-3.5 w-3.5" />
-          <span>切服资源目录</span>
-        </button>
-        {!windowState.isElevated && (
-          <button
-            type="button"
-            onClick={() => void rpc('window.relaunchAsAdmin').catch(showError)}
-            className="ml-auto flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/12 px-3 py-2 text-xs text-amber-200 hover:bg-amber-400/22"
-          >
-            <ShieldAlert className="h-3.5 w-3.5" />
-            <span>管理员重启</span>
-          </button>
-        )}
-      </div>
+      <SettingsGroup title="窗口、托盘与权限">
+        <SettingsSegmented
+          title="启动游戏后"
+          value={postLaunch}
+          options={POST_LAUNCH_OPTIONS}
+          onChange={(action) => void updateSettings(postLaunchActionToPatch(action))}
+        />
+        <SettingsSegmented
+          title="点击关闭按钮"
+          value={closeAction}
+          options={CLOSE_OPTIONS}
+          onChange={(action) => void updateSettings(closeActionToPatch(action))}
+        />
+        <SettingsToggle
+          title="显示系统托盘图标"
+          checked={settings.showTrayIcon}
+          onChange={(v) => void updateSettings(trayVisibilityToPatch(v))}
+          description="关闭托盘图标时，将同步取消最小化到托盘与启动后隐藏至托盘。"
+        />
+        <SettingsToggle
+          title="启动时请求管理员权限 (UAC)"
+          checked={settings.requireAdminOnStartup}
+          onChange={(v) => void updateSettings({ requireAdminOnStartup: v })}
+          badge={windowState.isElevated ? '已提权 · 重启生效' : '重启生效'}
+          badgeTone={windowState.isElevated ? 'success' : 'neutral'}
+          action={
+            !windowState.isElevated ? (
+              <button
+                type="button"
+                onClick={() => void rpc('window.relaunchAsAdmin').catch(showError)}
+                className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/30 bg-amber-400/12 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-400/22"
+              >
+                <ShieldAlert className="h-3 w-3" />
+                <span>以管理员重启</span>
+              </button>
+            ) : undefined
+          }
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="本地数据与目录">
+        <SettingsToggle
+          title="归档官方封面与公告横幅"
+          checked={settings.archiveLauncherImages}
+          onChange={(v) => void updateSettings({ archiveLauncherImages: v })}
+        />
+        <SettingsActionRow
+          title="配置目录"
+          description={settings.configDir}
+          monospace
+          actions={
+            <button
+              type="button"
+              onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
+              className={dirBtnClass}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>打开目录</span>
+            </button>
+          }
+        />
+        <SettingsActionRow
+          title="切服资源目录"
+          description={settings.payloadDir}
+          monospace
+          actions={
+            <button
+              type="button"
+              onClick={() => void rpc('settings.openDir', { kind: 'payloads' }).catch(showError)}
+              className={dirBtnClass}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>打开目录</span>
+            </button>
+          }
+        />
+      </SettingsGroup>
     </div>
   );
 }

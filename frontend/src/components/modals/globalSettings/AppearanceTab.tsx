@@ -1,5 +1,5 @@
 import type { AppSettingsDto } from '../../../bridge/types';
-import { SettingsGroup, SettingsToggle } from './SettingsControls';
+import { AccentSwatchGrid, SettingsGroup, SettingsToggle } from './SettingsControls';
 
 const ACCENT_OPTIONS = [
   {
@@ -27,39 +27,14 @@ export function AppearanceTab({
   updateSettings: (patch: Partial<AppSettingsDto>) => Promise<void>;
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2">
-        <div className="text-xs font-semibold text-zinc-200">
-          主题强调色
-        </div>
-        <div className="grid grid-cols-3 gap-2.5">
-          {ACCENT_OPTIONS.map((opt) => {
-            const active = settings.accentMode === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => void updateSettings({ accentMode: opt.id })}
-                className={`flex flex-col items-start gap-2 rounded-xl border p-3 text-left transition ${
-                  active
-                    ? 'border-white/35 bg-white/10'
-                    : 'border-white/10 bg-white/[0.025] hover:border-white/20'
-                }`}
-              >
-                <span
-                  className="h-4 w-10 rounded"
-                  style={{ background: opt.swatch }}
-                />
-                <div className="text-xs font-semibold text-white">
-                  {opt.label}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+    <div className="flex flex-col gap-3.5">
+      <AccentSwatchGrid
+        value={settings.accentMode}
+        options={ACCENT_OPTIONS}
+        onChange={(mode) => void updateSettings({ accentMode: mode })}
+      />
 
-      <SettingsGroup>
+      <SettingsGroup title="界面元素">
         <SettingsToggle
           title="显示游戏数据面板"
           checked={settings.showGameData}

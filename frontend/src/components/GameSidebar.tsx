@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGrid, Trash2 } from 'lucide-react';
+import { SidebarBottomButton } from '@launcher-kit/ui';
 import { FrostLayer } from './StageFrost';
 import { isWebView2, rpc } from '../bridge/client';
 import { useLauncherStore } from '../store/useLauncherStore';
@@ -140,17 +141,11 @@ export function GameSidebar() {
         </div>
 
         {/* Bottom 4-square channel grid button */}
-        <div className="flex w-full justify-center pt-2">
-          <button
-            type="button"
-            data-testid="sidebar-manage-games"
-            onClick={() => openModal('addGame')}
-            className="flex h-12 w-12 items-center justify-center rounded-[12px] text-zinc-300 transition hover:bg-white/14 hover:text-white"
-            title="管理 / 排序游戏区服"
-          >
-            <LayoutGrid className="h-6 w-6" />
-          </button>
-        </div>
+        <SidebarBottomButton
+          testId="sidebar-manage-games"
+          title="管理 / 排序游戏区服"
+          onClick={() => openModal('addGame')}
+        />
       </aside>
 
       {/* Borderless context menu anchored cleanly inside Main Stage Island to avoid permanent WPF clip seam */}

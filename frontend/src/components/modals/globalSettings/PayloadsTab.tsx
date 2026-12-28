@@ -1,3 +1,4 @@
+import { KitCheckbox } from '@launcher-kit/ui';
 import { CloudDownload, FolderOpen, RefreshCw, XCircle } from 'lucide-react';
 import type { PayloadProgressEvent, ServerPayloadInfoDto } from '../../../bridge/types';
 import { formatBytes } from '../../../utils/format';
@@ -120,18 +121,17 @@ export function PayloadsTab({
             >
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 {p.supportsOnlineUpdate ? (
-                  <input
-                    type="checkbox"
+                  <KitCheckbox
                     checked={p.autoUpdateEnabled}
                     disabled={payloadBusy}
-                    onChange={(e) =>
-                      void onSetAutoUpdate(p.iconName, e.target.checked).catch(showError)
-                    }
                     title="游戏更新后自动更新此服切服资源"
-                    className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                    ariaLabel="游戏更新后自动更新此服切服资源"
+                    onChange={(checked) =>
+                      void onSetAutoUpdate(p.iconName, checked).catch(showError)
+                    }
                   />
                 ) : (
-                  <span className="h-4 w-4 shrink-0" />
+                  <span className="h-[18px] w-[18px] shrink-0" />
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">

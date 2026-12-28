@@ -1,7 +1,8 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, FolderOpen } from 'lucide-react';
 import { rpc } from '../../../bridge/client';
 import type { AppSettingsDto } from '../../../bridge/types';
 import { AppUpdatePanel } from '../../AppUpdatePanel';
+import { TalosPlanetIcon } from '../../TalosPlanetIcon';
 
 export function AboutTab({
   settings,
@@ -13,14 +14,48 @@ export function AboutTab({
   showError: (err: unknown) => void;
 }) {
   return (
-    <div className="flex flex-col gap-4 text-xs leading-relaxed text-zinc-300">
-      <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
-        <div className="text-base font-bold text-white">
-          TalosLauncher v{settings.appVersion}
+    <div className="flex flex-col gap-3.5 text-xs leading-relaxed text-zinc-300">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
+        <div className="flex min-w-0 items-center gap-3">
+          <TalosPlanetIcon className="h-11 w-11 shrink-0 text-white" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-base font-bold text-white">TalosLauncher</span>
+              <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-200">
+                v{settings.appVersion}
+              </span>
+              <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-400">
+                Apache-2.0
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+              面向《明日方舟》与《明日方舟：终末地》的多区服桌面启动器
+            </p>
+          </div>
         </div>
-        <span className="rounded bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-300">
-          Apache-2.0
-        </span>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              void rpc('app.openExternal', {
+                url: 'https://github.com/carrotluo5/TalosLauncher',
+              }).catch(showError)
+            }
+            className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>GitHub</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
+            className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>配置目录</span>
+          </button>
+        </div>
       </div>
 
       <AppUpdatePanel
@@ -29,7 +64,7 @@ export function AboutTab({
         onChangeMirror={(mirrorId) => void updateSettings({ updateMirror: mirrorId })}
       />
 
-      <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
         <div className="font-semibold text-white">致谢</div>
         <div className="flex flex-wrap gap-4">
           <button
@@ -54,6 +89,18 @@ export function AboutTab({
             className="flex items-center gap-1 text-sky-300 hover:underline"
           >
             <span>Hi3Helper.Plugin.Hypergryph</span>
+            <ExternalLink className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void rpc('app.openExternal', {
+                url: 'https://github.com/carrotluo5/LauncherKit',
+              }).catch(showError)
+            }
+            className="flex items-center gap-1 text-sky-300 hover:underline"
+          >
+            <span>LauncherKit</span>
             <ExternalLink className="h-3 w-3" />
           </button>
         </div>
