@@ -210,7 +210,7 @@ export function SignHubModal() {
   return (
     <ModalShell
       title="森空岛 / SKPORT 每日签到中心"
-      subtitle="支持多账号自动签到、开机后台静默签到与森空岛游戏数据同步"
+      subtitle="多账号自动签到与游戏数据同步"
       widthClass="w-[860px]"
       onClose={closeModal}
     >
@@ -281,7 +281,7 @@ export function SignHubModal() {
           <div className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
             <SettingsToggle
               title="启动器打开时每日自动签到"
-              description="每天首次打开 TalosLauncher 自动完成全部绑定号签到"
+              description="每天首次打开启动器自动签到"
               checked={Boolean(activeState?.signEnabled)}
               onChange={(checked) =>
                 void updateSignSettings(signTab, { signEnabled: checked })
@@ -292,7 +292,7 @@ export function SignHubModal() {
           <div className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
             <SettingsToggle
               title="开机后台静默自动签到"
-              description={`写入当前用户开机自启并附带 ${signTab === 'skyland' ? '--skyland-auto-sign' : '--skport-auto-sign'}`}
+              description="开机后在后台静默完成签到"
               checked={Boolean(activeState?.startupSignEnabled)}
               onChange={(checked) =>
                 void updateSignSettings(signTab, { startupSignEnabled: checked })

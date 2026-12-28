@@ -307,7 +307,7 @@ export function AddGameModal() {
   return (
     <ModalShell
       title="添加与排序游戏渠道"
-      subtitle="左侧图标栏可拖拽排序或拖离移除；右侧未添加渠道可直接拖入左侧图标栏"
+      subtitle="左侧可拖拽排序或拖出移除，右侧可添加游戏渠道"
       widthClass="w-[840px]"
       onClose={closeModal}
     >

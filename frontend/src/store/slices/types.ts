@@ -1,4 +1,5 @@
 import type { StoreApi } from 'zustand';
+import type { AppUpdateSummary } from '@launcher-kit/ui';
 import type {
   AccountStateDto,
   AppSettingsDto,
@@ -78,6 +79,7 @@ export interface LauncherState {
   missingPayloadPrompt: (MissingServerPayloadErrorData & { message: string }) | null;
   signTab: SignProvider;
   globalSettingsTab: GlobalSettingsTab;
+  availableUpdate: AppUpdateSummary | null;
   toasts: ToastMessage[];
 
   bootstrap: () => Promise<void>;
@@ -165,6 +167,7 @@ export interface LauncherState {
 
   openModal: (modal: ModalKind, tab?: GlobalSettingsTab) => void;
   closeModal: () => void;
+  setAvailableUpdate: (info: AppUpdateSummary | null) => void;
   pushToast: (kind: ToastMessage['kind'], message: string) => void;
   dismissToast: (id: string) => void;
 }

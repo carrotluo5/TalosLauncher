@@ -140,6 +140,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
     windowState: { isMaximized: false, isElevated: false },
     modal: null,
     globalSettingsTab: 'general',
+    availableUpdate: null,
     toasts: [],
 
     ...createAccountSlice(set, get, rt),
@@ -169,6 +170,8 @@ export const useLauncherStore = create<LauncherState>((set, get) => {
       })),
 
     closeModal: () => set({ modal: null }),
+
+    setAvailableUpdate: (info) => set({ availableUpdate: info }),
 
     pushToast: (kind, message) => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { UpdateAvailablePill } from '@launcher-kit/ui';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppUpdatePanel } from '../src/components/AppUpdatePanel';
+import { useLauncherStore } from '../src/store/useLauncherStore';
 
 const mirrors = [
   { id: 'auto', name: '自动优选（推荐）', description: '默认优先使用内置加速镜像，失败时自动切换并以 GitHub 直连兜底' },
@@ -44,4 +46,43 @@ test('AppUpdatePanel renders mirror pills without native select or backdrop blur
   );
   assert.match(directHtml, /GitHub 直连/);
   assert.match(directHtml, /跳过加速镜像，直接连接 GitHub 官方源/);
+});
+
+test('AppUpdatePanel displays pre-populated availableUpdate from store', () => {
+  const initial = useLauncherStore.getInitialState();
+  const prev = initial.availableUpdate;
+  try {
+    initial.availableUpdate = {
+      currentVersion: '0.4.0',
+      latestVersion: '0.5.0',
+      available: true,
+      releaseUrl: 'https://github.com/example/releases/tag/v0.5.0',
+      downloadBytes: 2 * 1024 * 1024,
+      sourceName: 'GitHub',
+    };
+    const html = renderToStaticMarkup(
+      createElement(AppUpdatePanel, {
+        updateMirror: 'auto',
+        updateMirrors: mirrors,
+        onChangeMirror: () => {},
+      }),
+    );
+    assert.match(html, /发现新版本 v0\.5\.0/);
+    assert.match(html, /立即更新/);
+    assert.match(html, /更新日志/);
+  } finally {
+    initial.availableUpdate = prev;
+  }
+});
+
+test('UpdateAvailablePill renders version badge without backdrop blur', () => {
+  const html = renderToStaticMarkup(
+    createElement(UpdateAvailablePill, {
+      version: '0.5.0',
+      onClick: () => {},
+    }),
+  );
+  assert.match(html, /data-testid="update-available-pill"/);
+  assert.match(html, /新版本 v0\.5\.0/);
+  assert.doesNotMatch(html, /backdrop-(?:blur|filter)/i);
 });

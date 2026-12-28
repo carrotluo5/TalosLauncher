@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { UpdateAvailablePill } from '@launcher-kit/ui';
 import {
   ArrowDownToLine,
   Database,
@@ -23,6 +24,7 @@ export function TitleBar() {
   const games = useLauncherStore((s) => s.games);
   const payloads = useLauncherStore((s) => s.payloads);
   const openModal = useLauncherStore((s) => s.openModal);
+  const availableUpdate = useLauncherStore((s) => s.availableUpdate);
   const active = useDownloadTasks((tasks) => tasks.filter(isWorking).length);
 
   const missingPayloadCount = payloads.filter(
@@ -67,7 +69,7 @@ export function TitleBar() {
       !showXelImportPill);
 
   const refreshFrost = useFrostRefresh();
-  useEffect(() => refreshFrost?.(), [showPayloadPill, refreshFrost]);
+  useEffect(() => refreshFrost?.(), [showPayloadPill, Boolean(availableUpdate?.available), refreshFrost]);
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[60px] items-center justify-between gap-3 px-5">
@@ -96,6 +98,13 @@ export function TitleBar() {
             <ArrowDownToLine className="h-3.5 w-3.5" />
             <span className="whitespace-nowrap">导入 Xel 数据</span>
           </button>
+        )}
+
+        {availableUpdate?.available && availableUpdate.latestVersion && (
+          <UpdateAvailablePill
+            version={availableUpdate.latestVersion}
+            onClick={() => openModal('globalSettings', 'about')}
+          />
         )}
 
         <GameDataPanel />

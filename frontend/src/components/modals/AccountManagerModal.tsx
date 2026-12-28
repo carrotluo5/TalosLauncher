@@ -81,11 +81,11 @@ export function AccountManagerModal() {
 
   return (
     <ModalShell
-      title={`多账号无感切换 — ${game.displayName}`}
+      title={`多账号切换 — ${game.displayName}`}
       subtitle={
         accState?.sdkIdentified
-          ? '已识别本地 SDK 登录缓存目录，可直接记录或切换账号快照'
-          : '首次使用请先通过本启动器启动游戏并登录一次，以便自动绑定 SDK 目录'
+          ? '已识别本地登录缓存，可直接记录或切换账号'
+          : '请先通过本启动器启动并登录一次游戏'
       }
       widthClass="w-[820px]"
       onClose={closeModal}
@@ -95,7 +95,7 @@ export function AccountManagerModal() {
           value={newRemark}
           onChange={setNewRemark}
           onSubmit={() => void handleAdd()}
-          placeholder="输入新账号备注名（如：大号 / B服小号）..."
+          placeholder="输入新账号备注（如：大号 / 小号）..."
           buttonLabel="添加账号槽位"
         />
 
@@ -110,14 +110,14 @@ export function AccountManagerModal() {
             </button>
           ) : accState.accounts.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/12 py-10 text-center text-xs text-zinc-400">
-              暂无账号记录，请先在上方添加账号槽位，随后点击「记录当前登录」。
+              暂无账号，在上方添加槽位后点击「记录当前登录」。
             </div>
           ) : (
             accState.accounts.map((acc) => {
               const badges: AccountSlotBadge[] = [];
               if (acc.isDefault) badges.push({ label: '默认', tone: 'accent' });
               badges.push({
-                label: acc.hasSnapshot ? '已备份凭证' : '未记录凭证',
+                label: acc.hasSnapshot ? '已备份' : '未备份',
                 tone: acc.hasSnapshot ? 'success' : 'neutral',
               });
 

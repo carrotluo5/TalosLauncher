@@ -54,7 +54,7 @@ export function MigrationBannerModal() {
   return (
     <ModalShell
       title="检测到本地 XelLauncher 数据"
-      subtitle="TalosLauncher 使用独立配置目录，可一键无损导入旧版配置、账号备份与切服资源"
+      subtitle="可一键无损导入旧版配置、账号备份与切服资源"
       widthClass="w-[620px]"
       onClose={() => void dismissMigration().catch(showError)}
       footer={
@@ -96,7 +96,7 @@ export function MigrationBannerModal() {
             <span>不会修改或删除你原本的 XelLauncher 文件</span>
           </div>
           <p className="mt-1.5 text-zinc-400">
-            所有内容仅以只读复制方式迁移到 TalosLauncher 独立目录（%LocalAppData%\TalosLauncher），两套启动器互不干扰。
+            只读复制到独立目录，不修改原 XelLauncher 文件。
           </p>
         </div>
 

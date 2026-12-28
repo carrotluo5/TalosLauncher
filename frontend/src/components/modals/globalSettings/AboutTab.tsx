@@ -29,7 +29,7 @@ export function AboutTab({
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-zinc-400">
-              面向《明日方舟》与《明日方舟：终末地》的多区服桌面启动器
+              《明日方舟》与《明日方舟：终末地》多区服启动器
             </p>
           </div>
         </div>

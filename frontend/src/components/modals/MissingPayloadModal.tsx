@@ -111,7 +111,7 @@ export function MissingPayloadModal() {
   return (
     <ModalShell
       title={`需要补齐或修复「${prompt.targetLabel}」切服资源`}
-      subtitle={`切服资源目录为 load\\${prompt.payloadDirectoryName}，校验通过后可继续启动`}
+      subtitle={`需要补齐 load\\${prompt.payloadDirectoryName} 后再启动`}
       widthClass="w-[540px]"
       onClose={() => {
         if (!busy) clearMissingPayloadPrompt();
@@ -180,16 +180,15 @@ export function MissingPayloadModal() {
 
         {prompt.supportsOnlineUpdate ? (
           <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 leading-relaxed text-zinc-400">
-            已暂停启动，避免使用不完整的资源登录错误区服。下载时会校验现有文件，仅补齐缺失或损坏的内容。
-            {payloadEntry?.iconName.startsWith('Bili')
-              ? ' 当前区服切服资源预计约 200 MB。'
-              : ' 当前区服切服资源预计约 10–30 MB。'}
+            为避免进入错误区服已暂停启动，下载仅补齐缺失或损坏文件（预计
+            {payloadEntry?.iconName.startsWith('Bili') ? '约 200 MB' : '约 10–30 MB'}
+            ）。
           </div>
         ) : (
           <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 leading-relaxed text-zinc-400">
             {isSteam
-              ? '请选择包含 EndSteam 子目录的 load 文件夹。EndSteam 需要 U8CoreUI.dll、U8SDK.dll、u8_channel.dll、gfsdk.dll、glextra.dll、glfoundation.dll、HGP.dll、steam_api64.dll 和 steam_appid.txt，U8Data\\config 下还需 config.bin、config.gryph 和 u8ExtraConfig.bin。'
-              : `请先准备本地目录 load\\${prompt.payloadDirectoryName} 中的切服资源后再尝试切换启动。`}
+              ? '请选择包含 EndSteam 子目录的 load 文件夹（含官方 Steam 渠道 DLL 与 U8Data\\config 配置）。'
+              : `请先准备 load\\${prompt.payloadDirectoryName} 下的切服资源后再启动。`}
           </div>
         )}
 

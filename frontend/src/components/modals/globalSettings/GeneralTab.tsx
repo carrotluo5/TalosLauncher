@@ -24,34 +24,33 @@ const POST_LAUNCH_OPTIONS: ReadonlyArray<{
   {
     value: 'keep',
     label: '保持窗口',
-    description: '启动游戏后保留启动器窗口，继续计时与后台下载任务。',
+    description: '保留窗口并继续计时与下载',
   },
   {
     value: 'tray',
     label: '隐藏至托盘',
-    description: '启动游戏后隐藏至系统托盘，游戏退出后自动恢复（自动开启托盘图标）。',
+    description: '隐藏到托盘，退出游戏后恢复',
   },
   {
     value: 'close',
     label: '退出启动器',
-    description: '启动游戏后退出启动器，退出后将停止本地时长统计与后台下载。',
+    description: '退出后暂停统计与后台下载',
   },
 ];
 
 const CLOSE_OPTIONS: ReadonlyArray<{
   value: CloseWindowAction;
   label: string;
-  description: string;
+  description?: string;
 }> = [
   {
     value: 'exit',
     label: '直接退出',
-    description: '点击关闭按钮时直接退出启动器。',
   },
   {
     value: 'tray',
     label: '最小化到托盘',
-    description: '点击关闭按钮时隐藏至系统托盘继续驻留（自动开启托盘图标）。',
+    description: '隐藏到托盘继续运行',
   },
 ];
 
@@ -86,13 +85,13 @@ export function GeneralTab({
           title="游戏运行时低资源模式"
           checked={settings.lowResourceMode}
           onChange={(v) => void updateSettings({ lowResourceMode: v })}
-          description="切出启动器时暂停视频和轮播，最小化后尝试挂起页面。下载和计时继续。"
+          description="最小化或切出时暂停动画，下载和计时继续"
         />
         <SettingsToggle
           title="自动备份并恢复 B服本地账号缓存"
           checked={settings.protectBiliAccountCache}
           onChange={(v) => void updateSettings({ protectBiliAccountCache: v })}
-          description="自动将 B站 SDK 存放在系统临时目录中的账号库持久化备份到启动器目录，防止清理临时文件导致 B服历史账号丢失。"
+          description="防系统清理临时目录导致 B服账号丢失"
         />
       </SettingsGroup>
 
@@ -113,7 +112,7 @@ export function GeneralTab({
           title="显示系统托盘图标"
           checked={settings.showTrayIcon}
           onChange={(v) => void updateSettings(trayVisibilityToPatch(v))}
-          description="关闭托盘图标时，将同步取消最小化到托盘与启动后隐藏至托盘。"
+          description="关闭后将同时取消托盘隐藏"
         />
         <SettingsToggle
           title="启动时请求管理员权限 (UAC)"

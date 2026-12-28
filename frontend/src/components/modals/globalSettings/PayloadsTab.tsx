@@ -106,8 +106,8 @@ export function PayloadsTab({
       </div>
 
       <p className="text-xs leading-5 text-zinc-400">
-        {automatic ? '正在自动更新切服资源，可在下载任务中心查看进度。'
-          : '点击盾牌检查本地文件。点击刷新可在线检查更新并修复文件，Steam 资源需重新导入。'}
+        {automatic ? '正在自动更新切服资源，可在下载中心查看。'
+          : '点盾牌校验本地文件，点刷新在线更新或修复（Steam 需手动导入）。'}
       </p>
       <div className="flex flex-col gap-2">
         {payloads.map((p) => {

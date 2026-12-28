@@ -191,7 +191,7 @@ export function PayloadOnboardingModal() {
   return (
     <ModalShell
       title="按需准备切服资源"
-      subtitle="安装包未内置切服资源（仅玩单一区服可直接跳过；同目录切换多服请勾选目标区服直连官方拉取）"
+      subtitle="仅玩单服可跳过；同目录多服切换请勾选目标区服下载"
       widthClass="w-[640px]"
       onClose={() => {
         if (!downloading) void dismissPayloadOnboarding().catch(showError);
@@ -251,7 +251,7 @@ export function PayloadOnboardingModal() {
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-300">
-          <span>B 服切服资源约 200 MB，官服 / 国际服约 10–30 MB；Steam 需自备 load\EndSteam。</span>
+          <span>B服约 200 MB，其余约 10–30 MB；Steam 需自备 load\EndSteam</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
