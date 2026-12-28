@@ -479,8 +479,8 @@ namespace TalosLauncher.Core.Tests
             {
                 foreach (var name in new[]
                 {
-                    "TalosLauncher.exe", "TalosLauncher.dll", "TalosLauncher.Core.dll", "TalosLauncher.deps.json",
-                    "TalosLauncher.runtimeconfig.json", "wwwroot/index.html", extraEntry
+                    "TalosLauncher.exe", "TalosLauncher.dll", "TalosLauncher.Core.dll", "LauncherKit.Core.dll",
+                    "TalosLauncher.deps.json", "TalosLauncher.runtimeconfig.json", "wwwroot/index.html", extraEntry
                 })
                 {
                     if (name == null) continue;

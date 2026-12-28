@@ -12,11 +12,17 @@ try {
     configFile: false,
     logLevel: 'error',
     esbuild: { jsx: 'automatic' },
+    resolve: {
+      alias: {
+        '@launcher-kit/ui': resolve('../shared/launcher-kit/ui/src'),
+      },
+    },
     build: {
       ssr: true,
       outDir,
       emptyOutDir: false,
       rollupOptions: {
+        external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/server', 'framer-motion', 'lucide-react'],
         input: tests.map((file) => resolve('tests', file)),
         output: { entryFileNames: '[name].mjs' },
       },

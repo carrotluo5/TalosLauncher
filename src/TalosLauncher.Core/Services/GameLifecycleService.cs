@@ -16,7 +16,7 @@ using XelLauncher.Models;
 
 namespace TalosLauncher.Core.Services
 {
-    public sealed class MissingServerPayloadException : InvalidOperationException
+    public sealed class MissingServerPayloadException : InvalidOperationException, LauncherKit.Core.Bridge.IRpcStructuredException
     {
         public MissingServerPayloadException(
             string iconName,
@@ -39,6 +39,17 @@ namespace TalosLauncher.Core.Services
         public string BaseChannelLabel { get; }
         public string PayloadDirectoryName { get; }
         public bool SupportsOnlineUpdate { get; }
+
+        public string ErrorCode => "MISSING_SERVER_PAYLOAD";
+
+        public object ErrorData => new
+        {
+            iconName = IconName,
+            targetLabel = TargetLabel,
+            baseChannelLabel = BaseChannelLabel,
+            payloadDirectoryName = PayloadDirectoryName,
+            supportsOnlineUpdate = SupportsOnlineUpdate
+        };
     }
 
     public static class GameLifecycleService

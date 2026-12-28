@@ -1,4 +1,4 @@
-using System;
+using KitGhostPolicy = LauncherKit.Core.WebView.WebViewGhostWindowPolicy;
 
 namespace TalosLauncher.Core.Services
 {
@@ -9,13 +9,13 @@ namespace TalosLauncher.Core.Services
 
     public static class WebViewGhostWindowPolicy
     {
-        public const uint WsExTransparent = 0x00000020u;
-        public const uint WsExToolWindow = 0x00000080u;
-        public const uint WsExLayered = 0x00080000u;
-        public const uint WsExNoActivate = 0x08000000u;
-        public const uint LwaAlpha = 0x00000002u;
-        public const uint RequiredGhostExStyleMask = WsExLayered | WsExToolWindow | WsExNoActivate;
-        public const string TargetClassName = "Chrome_WidgetWin_1";
+        public const uint WsExTransparent = KitGhostPolicy.WsExTransparent;
+        public const uint WsExToolWindow = KitGhostPolicy.WsExToolWindow;
+        public const uint WsExLayered = KitGhostPolicy.WsExLayered;
+        public const uint WsExNoActivate = KitGhostPolicy.WsExNoActivate;
+        public const uint LwaAlpha = KitGhostPolicy.LwaAlpha;
+        public const uint RequiredGhostExStyleMask = KitGhostPolicy.RequiredGhostExStyleMask;
+        public const string TargetClassName = KitGhostPolicy.TargetClassName;
 
         public static bool IsTransparentGhostWindow(
             string className,
@@ -23,22 +23,14 @@ namespace TalosLauncher.Core.Services
             uint exStyle,
             bool hasLayeredAttributes,
             byte alpha,
-            uint layeredFlags)
-        {
-            if (!isVisible)
-                return false;
-
-            if (!string.Equals(className, TargetClassName, StringComparison.Ordinal))
-                return false;
-
-            if ((exStyle & RequiredGhostExStyleMask) != RequiredGhostExStyleMask)
-                return false;
-
-            if (!hasLayeredAttributes || (layeredFlags & LwaAlpha) == 0)
-                return false;
-
-            return alpha == 0;
-        }
+            uint layeredFlags) =>
+            KitGhostPolicy.IsTransparentGhostWindow(
+                className,
+                isVisible,
+                exStyle,
+                hasLayeredAttributes,
+                alpha,
+                layeredFlags);
 
         public static GhostWindowStyleDecision EvaluateExStyleUpdate(
             string className,
@@ -49,31 +41,15 @@ namespace TalosLauncher.Core.Services
             uint layeredFlags,
             bool previouslyPatchedByGuard)
         {
-            if (IsTransparentGhostWindow(
+            var decision = KitGhostPolicy.EvaluateExStyleUpdate(
                 className,
                 isVisible,
                 currentExStyle,
                 hasLayeredAttributes,
                 alpha,
-                layeredFlags))
-            {
-                if ((currentExStyle & WsExTransparent) == 0)
-                    return new GhostWindowStyleDecision(true, currentExStyle | WsExTransparent, true);
-
-                return new GhostWindowStyleDecision(false, currentExStyle, previouslyPatchedByGuard);
-            }
-
-            if (previouslyPatchedByGuard &&
-                isVisible &&
-                (!hasLayeredAttributes || (layeredFlags & LwaAlpha) == 0 || alpha > 0))
-            {
-                if ((currentExStyle & WsExTransparent) != 0)
-                    return new GhostWindowStyleDecision(true, currentExStyle & ~WsExTransparent, false);
-
-                return new GhostWindowStyleDecision(false, currentExStyle, false);
-            }
-
-            return new GhostWindowStyleDecision(false, currentExStyle, previouslyPatchedByGuard);
+                layeredFlags,
+                previouslyPatchedByGuard);
+            return new GhostWindowStyleDecision(decision.ShouldUpdate, decision.NewExStyle, decision.TrackAsPatched);
         }
     }
 }

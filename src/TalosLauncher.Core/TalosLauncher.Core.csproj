@@ -13,6 +13,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\shared\launcher-kit\src\LauncherKit.Core\LauncherKit.Core.csproj" />
     <ProjectReference Include="..\..\third_party\Hi3Helper.Plugin.Hypergryph\Hi3Helper.Plugin.Arknights\Hi3Helper.Plugin.Arknights.csproj" />
     <ProjectReference Include="..\..\third_party\Hi3Helper.Plugin.Hypergryph\Hi3Helper.Plugin.Core\Hi3Helper.Plugin.Core.csproj" />
     <ProjectReference Include="..\..\third_party\Hi3Helper.Plugin.Hypergryph\Hi3Helper.Plugin.Endfield\Hi3Helper.Plugin.Endfield.csproj" />

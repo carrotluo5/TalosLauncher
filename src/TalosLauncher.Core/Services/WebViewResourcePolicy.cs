@@ -1,48 +1,21 @@
 using System;
 using System.Threading.Tasks;
+using KitResourcePolicy = LauncherKit.Core.WebView.WebViewResourcePolicy;
 
 namespace TalosLauncher.Core.Services
 {
     // Owned by the UI thread. The game monitor, downloads and playtime live outside the renderer.
     internal sealed class WebViewResourcePolicy : IDisposable
     {
-        private bool _pending;
-        private bool _disposed;
+        private readonly KitResourcePolicy _inner = new();
 
-        internal bool ShouldSuspend { get; private set; }
+        internal bool ShouldSuspend => _inner.ShouldSuspend;
 
-        internal async Task ApplyAsync(
+        internal Task ApplyAsync(
             bool hiddenToTray, bool minimized, bool enabled, bool gameRunning,
-            Func<Task<bool>> trySuspend, Action resume)
-        {
-            if (_disposed) return;
-            var previous = ShouldSuspend;
-            // Tray suspension predates this preference. Never suspend a visible window.
-            ShouldSuspend = hiddenToTray || (minimized && enabled && gameRunning);
-            if (!ShouldSuspend)
-            {
-                if (previous) resume();
-                return;
-            }
+            Func<Task<bool>> trySuspend, Action resume) =>
+            _inner.ApplyAsync(hiddenToTray, minimized, enabled, gameRunning, trySuspend, resume);
 
-            if (_pending) return;
-            _pending = true;
-            try
-            {
-                // A restore or a game exit can happen while the browser processes the request.
-                if (await trySuspend() && !_disposed && !ShouldSuspend)
-                    resume();
-            }
-            finally
-            {
-                _pending = false;
-            }
-        }
-
-        public void Dispose()
-        {
-            _disposed = true;
-            ShouldSuspend = false;
-        }
+        public void Dispose() => _inner.Dispose();
     }
 }

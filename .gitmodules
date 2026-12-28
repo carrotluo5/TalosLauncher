@@ -1,0 +1,4 @@
+[submodule "shared/launcher-kit"]
+	path = shared/launcher-kit
+	url = https://github.com/carrotluo5/LauncherKit.git
+	branch = main

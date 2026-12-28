@@ -52,6 +52,8 @@ foreach ($path in @(
     'TalosLauncher.exe',
     'TalosLauncher.dll',
     'TalosLauncher.Core.dll',
+    'LauncherKit.Core.dll',
+    'LauncherKit.Host.Wpf.dll',
     'TalosLauncher.runtimeconfig.json',
     'TalosLauncher.deps.json',
     'wwwroot\index.html',

@@ -5,8 +5,12 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $root 'frontend'
 
-Write-Host '[1/5] Verifying third-party plugin & GC delegate-rooting patch...'
+Write-Host '[1/5] Verifying third-party plugin, GC delegate-rooting patch, and LauncherKit guardrails...'
 & (Join-Path $PSScriptRoot 'bootstrap-third-party.ps1') -VerifyOnly
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& (Join-Path $root 'shared\launcher-kit\scripts\check-kit-sync.ps1') -RepoRoot $root -SkipFetch
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& (Join-Path $root 'shared\launcher-kit\scripts\check-no-backdrop-filter.ps1') -Paths (Join-Path $root 'frontend\src')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $localTypeScript = Join-Path $frontendDir 'node_modules\.bin\tsc.cmd'
@@ -41,7 +45,7 @@ if (Test-Path -LiteralPath $testRoot) {
     }
 
     $buildDirs = @('en-US', 'Lib', 'Resources', 'runtimes', 'wwwroot')
-    $buildFiles = '^(TalosLauncher(\..+)?|Arknights|Endfield|Hi3Helper\..+|Hypergryph\..+|Microsoft\..+|SevenZipExtractor|SharpHDiffPatch\.Core|SkiaSharp|System\.IO\.Hashing|WinRT\.Runtime|ZstdSharp)\.(exe|dll|pdb|xml|deps\.json|runtimeconfig\.json)$'
+    $buildFiles = '^(TalosLauncher(\..+)?|LauncherKit(\..+)?|Arknights|Endfield|Hi3Helper\..+|Hypergryph\..+|Microsoft\..+|SevenZipExtractor|SharpHDiffPatch\.Core|SkiaSharp|System\.IO\.Hashing|WinRT\.Runtime|ZstdSharp)\.(exe|dll|pdb|xml|deps\.json|runtimeconfig\.json)$'
     $artifacts = @(Get-ChildItem -LiteralPath $testRoot -Force | Where-Object {
         ($_.PSIsContainer -and $_.Name -in $buildDirs) -or (!$_.PSIsContainer -and $_.Name -match $buildFiles)
     })

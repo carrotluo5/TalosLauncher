@@ -2,13 +2,10 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Interop;
-using Media = System.Windows.Media;
-using MediaAnim = System.Windows.Media.Animation;
+using LauncherKit.Host.Wpf;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 using TalosLauncher.Core.Services;
@@ -20,37 +17,30 @@ namespace TalosLauncher.Host
 {
     public partial class MainWindow : Window
     {
-        private const int WmNclButtonDown = 0x00A1;
-        private const int HtCaption = 0x0002;
-
-        [DllImport("user32.dll")]
-        private static extern bool ReleaseCapture();
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
-
         private readonly bool _isElevated;
         private readonly bool _startHidden;
         private readonly BridgeDispatcher _bridge;
         private readonly WebViewGhostWindowGuard _ghostWindowGuard;
-        private readonly WebViewResourcePolicy _webViewResources = new();
+        private readonly LauncherKit.Core.WebView.WebViewResourcePolicy _webViewResources = new();
         private WinForms.NotifyIcon _trayIcon;
         private TrayMenuWindow _trayMenu;
         private bool _forceClosing;
         private bool _isHiddenToTray;
         private bool _lowResourceMode;
-        private bool _overlayActive;
+        private bool? _overlayActive;
 
         public MainWindow(bool isElevated, bool startHidden = false)
         {
             _isElevated = isElevated;
             _startHidden = startHidden;
             InitializeComponent();
+            var talosIco = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon", "talos.ico");
+            DualIslandWindowHelper.TryApplyWindowIcon(this, talosIco, LogHelper.Log);
             WebView.DefaultBackgroundColor = Color.Transparent;
             ApplyIslandClip();
 
             _bridge = new BridgeDispatcher(this, isElevated);
-            _ghostWindowGuard = new WebViewGhostWindowGuard(Dispatcher);
+            _ghostWindowGuard = new WebViewGhostWindowGuard(Dispatcher, LogHelper.Log);
 
             StateChanged += OnWindowStateChanged;
             LocationChanged += (_, _) => _ghostWindowGuard.EnforceAll();
@@ -97,7 +87,7 @@ namespace TalosLauncher.Host
                 var iconsDir = Path.Combine(AppContext.BaseDirectory, "Resources", "Icon");
                 Directory.CreateDirectory(iconsDir);
 
-                Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "00FFFFFF");
+                DualIslandWindowHelper.ConfigureWebView2DefaultBackgroundEnvironment();
 
                 var env = await CoreWebView2Environment.CreateAsync(
                     browserExecutableFolder: null,
@@ -238,38 +228,14 @@ namespace TalosLauncher.Host
             }
         }
 
-        public void StartNativeDrag()
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero) return;
-            ReleaseCapture();
-            SendMessage(hwnd, WmNclButtonDown, new IntPtr(HtCaption), IntPtr.Zero);
-        }
+        public void StartNativeDrag() => DualIslandWindowHelper.BeginWindowDrag(this);
 
-        private void ApplyIslandClip()
-        {
-            if (WebView == null) return;
-
-            var group = new Media.GeometryGroup();
-            group.Children.Add(new Media.RectangleGeometry(new Rect(12, 12, 94, 716), 16, 16));
-            group.Children.Add(new Media.RectangleGeometry(new Rect(116, 12, 1152, 716), 16, 16));
-            group.Freeze();
-            WebView.Clip = group;
-        }
+        private void ApplyIslandClip() => DualIslandWindowHelper.ApplyIslandClip(WebView);
 
         public void SetOverlayMode(bool active)
         {
-            if (_forceClosing || OuterGlassDimmer == null || _overlayActive == active) return;
-            _overlayActive = active;
-
-            var animation = new MediaAnim.DoubleAnimation
-            {
-                From = OuterGlassDimmer.Opacity,
-                To = active ? 1.0 : 0.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(200)),
-                EasingFunction = new MediaAnim.CubicEase { EasingMode = MediaAnim.EasingMode.EaseOut }
-            };
-            OuterGlassDimmer.BeginAnimation(OpacityProperty, animation, MediaAnim.HandoffBehavior.SnapshotAndReplace);
+            if (_forceClosing) return;
+            DualIslandWindowHelper.AnimateOverlayDimmer(OuterGlassDimmer, active, ref _overlayActive);
         }
 
         private void OuterGlassShell_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

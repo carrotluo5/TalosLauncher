@@ -1,16 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Text;
-using System.Threading;
-using XelLauncher.Helpers;
+using KitUpdateService = LauncherKit.Core.Updates.AppUpdateService;
 
 namespace TalosLauncher.Core.Services
 {
     public sealed partial class AppUpdateService
     {
-        private const long UpdateLogLimit = 5 * 1024 * 1024;
         private const string LegacyCleanupMarker = ".talos-legacy-v0.1.0-cleaned";
+
         // SHA-256 digests of retired symbols and WebView2 documentation in the v0.1.0 GitHub update archive.
         private static readonly IReadOnlyDictionary<string, string> LegacyReleaseFiles =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -26,124 +23,16 @@ namespace TalosLauncher.Core.Services
                 ["TalosLauncher.pdb"] = "330B3332BA05D012EDDD6B0CB5FE0AECF81078BCA116D481F07CFF474DDA5902",
             };
 
-        public void CompleteSuccessfulStartup()
-        {
-            try
-            {
-                var installation = GetInstallationDirectory();
-                RecoverCompletedStages(installation);
-                if (_currentVersion <= new Version(0, 1, 0)) return;
-
-                var marker = Path.Combine(installation, LegacyCleanupMarker);
-                EnsureUnlinked(marker);
-                if (File.Exists(marker)) return;
-                var manifest = ReadInstalledManifest(installation);
-                if (manifest == null) return;
-
-                var retired = RetireLegacyAssets(installation, manifest, LegacyReleaseFiles, out var retry);
-                if (!retry)
-                {
-                    using var markerStream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write);
-                }
-                if (retired > 0)
-                    WriteUpdateLog(installation, $"已清理 {retired} 个 v0.1.0 发行版中的旧调试符号或 SDK 文档。");
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                LogHelper.LogError(ex, "AppUpdateStartupMaintenance");
-            }
-        }
+        public void CompleteSuccessfulStartup() => _inner.CompleteSuccessfulStartup();
 
         internal static int RetireLegacyAssets(
             string installation,
             IReadOnlyDictionary<string, string> currentManifest,
             IReadOnlyDictionary<string, string> legacyFiles,
-            out bool retry)
-        {
-            retry = false;
-            var retired = 0;
-            foreach (var (relative, hash) in legacyFiles)
-            {
-                if (currentManifest.ContainsKey(relative) || !IsAllowedArchivePath(relative, directory: false))
-                    continue;
+            out bool retry) =>
+            KitUpdateService.RetireLegacyAssets(installation, currentManifest, legacyFiles, DefaultOptions, out retry);
 
-                var path = Path.Combine(installation, relative.Replace('/', Path.DirectorySeparatorChar));
-                try
-                {
-                    if (ChangeMatchingReleaseFile(path, hash, () => File.Delete(path)))
-                        retired++;
-                }
-                catch (InvalidDataException)
-                {
-                    // A directory link or file link remains outside the migration.
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    retry = true;
-                    WriteUpdateLog(installation, $"暂时无法清理 v0.1.0 文件：{relative}", ex);
-                }
-            }
-            return retired;
-        }
-
-        private static void RecoverCompletedStages(string installation)
-        {
-            foreach (var stage in Directory.EnumerateDirectories(installation, StagePrefix + "*"))
-            {
-                if (!Guid.TryParseExact(Path.GetFileName(stage)[StagePrefix.Length..], "N", out _)) continue;
-                try
-                {
-                    var completed = Path.Combine(stage, CompletedMarker);
-                    EnsureUnlinked(completed);
-                    if (!File.Exists(completed)) continue;
-                    var legacyLog = Path.Combine(stage, WorkerDirectory, "logs", "app.log");
-                    EnsureUnlinked(legacyLog);
-                    if (File.Exists(legacyLog) && new FileInfo(legacyLog).Length <= UpdateLogLimit)
-                    {
-                        if (!WriteUpdateLog(installation, "保留旧版更新程序的诊断日志：" +
-                            Environment.NewLine + File.ReadAllText(legacyLog)))
-                            continue;
-                        File.Delete(legacyLog);
-                    }
-                    for (var attempt = 0; attempt < 8 && !TryDeleteStage(stage); attempt++)
-                        Thread.Sleep(500);
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-                {
-                    WriteUpdateLog(installation, $"暂时无法清理更新暂存目录：{Path.GetFileName(stage)}", ex);
-                }
-            }
-        }
-
-        internal static bool WriteUpdateLog(string installation, string message, Exception error = null)
-        {
-            var line = $"[{DateTimeOffset.UtcNow:O}] {message}" + Environment.NewLine;
-            if (error != null) line += error + Environment.NewLine;
-            return TryWriteUpdateLog(installation, line) ||
-                   TryWriteUpdateLog(LauncherPaths.DefaultConfigDir, line);
-        }
-
-        private static bool TryWriteUpdateLog(string root, string line)
-        {
-            try
-            {
-                var directory = Path.Combine(root, "logs");
-                var logPath = Path.Combine(directory, "update.log");
-                EnsureUnlinked(logPath);
-                Directory.CreateDirectory(directory);
-                if (File.Exists(logPath) && new FileInfo(logPath).Length + Encoding.UTF8.GetByteCount(line) > UpdateLogLimit)
-                {
-                    var previous = Path.Combine(directory, "update.previous.log");
-                    EnsureUnlinked(previous);
-                    File.Move(logPath, previous, overwrite: true);
-                }
-                File.AppendAllText(logPath, line, Encoding.UTF8);
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                return false;
-            }
-        }
+        internal static bool WriteUpdateLog(string installation, string message, Exception error = null) =>
+            KitUpdateService.WriteUpdateLog(installation, message, DefaultOptions, error);
     }
 }

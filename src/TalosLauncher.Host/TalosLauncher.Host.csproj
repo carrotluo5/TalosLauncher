@@ -44,6 +44,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\shared\launcher-kit\src\LauncherKit.Host.Wpf\LauncherKit.Host.Wpf.csproj" />
     <ProjectReference Include="..\TalosLauncher.Core\TalosLauncher.Core.csproj" />
   </ItemGroup>
 

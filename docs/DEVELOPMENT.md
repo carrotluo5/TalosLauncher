@@ -61,6 +61,16 @@ WebView2 Runtime `158.x` `WebView2CompositionControl` falls back to opaque/black
 - **Crash-safe playtime persistence (`GamePlaytime.cs`)**. Tracking writes UTF-8 (no BOM) temp files with `FileOptions.WriteThrough` and `Flush(flushToDisk: true)` before atomic `File.Replace` rotation into `playtime.json.bak` (rotating only when the outgoing primary parses cleanly). Corrupt primaries are quarantined as `playtime.json.corrupt-*` and recovered automatically from `.bak`. Saves are throttled to `30` seconds during active play, with immediate flush on game exit, midnight crossing, `MainWindow.OnWindowClosing` (`GamePlaytime.Flush(stopTracking: true)`), and `AppDomain.CurrentDomain.ProcessExit`; Xel migration calls `GamePlaytime.Reload()` after copying `playtime.json`. `App.Game.Dashboard.TotalPlaytime` renders as `总时长：{0:0.0} 小时` (`Total: {0:0.0} h` in English).
 - **Build output & process safety**. The normal host build writes to `D:\Talos\` as `TalosLauncher.exe`. Keep `src\TalosLauncher.Host\bin\` out of the workspace, keep unit tests isolated to temp directories (never mutating live `%LocalAppData%\TalosLauncher` files or formal user install directories), and never terminate user-owned `TalosLauncher`, `XelLauncher`, or `Hypergryph Launcher` processes (pass `-p:TalosPackagingOutputPath=<tempDir>` to verify builds cleanly if `D:\Talos\TalosLauncher.exe` is currently running).
 
+### 1.7 Shared `LauncherKit` Submodule Governance
+`TalosLauncher` consumes the shared, domain-agnostic foundation (`LauncherKit.Core`, `LauncherKit.Host.Wpf`, and `@launcher-kit/ui`) via the read-only Git submodule at `shared/launcher-kit`.
+- **Single write source**: All changes to the shared base belong exclusively in `E:\Agent项目\LauncherKit`. Never edit files inside `shared/launcher-kit/` inside this repository.
+- **Pre-work sync check**: Run `powershell -ExecutionPolicy Bypass -File .\shared\launcher-kit\scripts\check-kit-sync.ps1` before starting development on `TalosLauncher`. It verifies `shared/launcher-kit` is clean, warns about uncommitted or unpushed commits in the local sibling `LauncherKit` checkout, and lists new commits on `origin/main`. Sync first for normal development; urgent hotfixes may temporarily stay on the pinned commit.
+- **Strict change review gate**: When a task needs a `LauncherKit` change, **stop** before editing the base, explain why the logic belongs in `LauncherKit`, list the exact API/behavior changes and their impact on **both** `TalosLauncher` and `Cinderella`, obtain explicit user approval, and edit only in `E:\Agent项目\LauncherKit`.
+- **Cross-app pre-merge verification (Option 4, Method 1)**: Push a feature branch to the `LauncherKit` remote, point downstream apps at that branch commit to verify builds and tests end-to-end (no local path override hacks), then merge into `main`.
+- **Dedicated sync commit**: Bump the `shared/launcher-kit` pointer in its own commit titled `chore(kit): sync LauncherKit to <version/sha>`.
+- **Clean checkout & push safety**: Clone with `git clone --recursive` (or run `git submodule update --init --recursive`) and configure `git config --local push.recurseSubmodules check`.
+- **Talos-specific notes**: `TrayMenuWindow` remains local to preserve the vector Talos-II emblem and SVG row icons; `AppUpdateService` explicitly sets `EnableLatestJsonManifest = false` and lists `LauncherKit.Core.dll` in `WorkerFiles`; `MissingServerPayloadException` implements `IRpcStructuredException` (`MISSING_SERVER_PAYLOAD`).
+
 ---
 
 ## 2. Repository & Architecture Map
@@ -281,7 +291,7 @@ Get-Item -LiteralPath (Join-Path $outDir "TalosLauncher.exe")
 ### Relocating or Re-Cloning the Local Workspace
 No tracked source files or build scripts hardcode the repository path (`scripts/*.ps1` resolve `$root` relative to `$PSScriptRoot`). Runtime user state (`%LocalAppData%\TalosLauncher\`), test deploy output (`D:\Talos\`), and installed app directories remain completely independent of the repo directory.
 
-- **Recommended (clean clone at the new path)**: clone from `origin`, run `.\scripts\bootstrap-third-party.ps1`, run `npm.cmd ci` in `frontend`, then run `.\scripts\build-deploy.ps1`.
+- **Recommended (clean clone at the new path)**: clone with `git clone --recursive` from `origin` (or run `git submodule update --init --recursive` afterward), set `git config --local push.recurseSubmodules check`, run `.\scripts\bootstrap-third-party.ps1`, run `npm.cmd ci` in `frontend`, then run `.\scripts\build-deploy.ps1`.
 - **Moving an existing working directory in-place**: delete cached `obj/`, `bin/`, and `out/` folders (both at repo root / `src/*` and inside `third_party/`) before rebuilding so NuGet and MSBuild regenerate `project.assets.json` with the new folder path.
 
 ### Host Smoke Launch Check
