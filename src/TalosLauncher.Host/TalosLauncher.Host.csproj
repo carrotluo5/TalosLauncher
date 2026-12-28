@@ -6,7 +6,7 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <OutputPath Condition="'$(TalosPackagingOutputPath)' == ''">D:\Talos\</OutputPath>
+    <OutputPath Condition="'$(TalosPackagingOutputPath)' == ''">..\..\TalosLauncher\</OutputPath>
     <OutputPath Condition="'$(TalosPackagingOutputPath)' != ''">$(TalosPackagingOutputPath)</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
@@ -28,11 +28,11 @@
 
   <Target Name="CleanStaleTalosAssets" BeforeTargets="BeforeBuild" Condition="'$(TalosPackagingOutputPath)' == ''">
     <ItemGroup>
-      <_StaleWwwAssets Include="D:\Talos\wwwroot\assets\*" />
-      <_LegacyHostFiles Include="D:\Talos\TalosLauncher.Host.*" />
+      <_StaleWwwAssets Include="..\..\TalosLauncher\wwwroot\assets\*" />
+      <_LegacyHostFiles Include="..\..\TalosLauncher\TalosLauncher.Host.*" />
     </ItemGroup>
-    <Delete Files="@(_StaleWwwAssets)" Condition="Exists('D:\Talos\wwwroot\assets')" />
-    <Delete Files="@(_LegacyHostFiles)" Condition="Exists('D:\Talos')" />
+    <Delete Files="@(_StaleWwwAssets)" Condition="Exists('..\..\TalosLauncher\wwwroot\assets')" />
+    <Delete Files="@(_LegacyHostFiles)" Condition="Exists('..\..\TalosLauncher')" />
   </Target>
 
   <ItemGroup>

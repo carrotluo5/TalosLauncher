@@ -31,17 +31,18 @@ finally {
 }
 
 Write-Host '[3/5] Cleaning previous test build and workspace bin artifacts...'
-# Only the fixed test deployment may be cleaned. Keep load/, logs/ and user files.
-$testRoot = 'D:\Talos'
+# Only the repository-local test output directory may be cleaned. Keep load/, logs/ and user files.
+$testRoot = Join-Path $root 'TalosLauncher'
+$testExe = Join-Path $testRoot 'TalosLauncher.exe'
 if (Test-Path -LiteralPath $testRoot) {
     $testFolder = Get-Item -LiteralPath $testRoot -Force
-    if (!$testFolder.PSIsContainer -or $testFolder.FullName -ne 'D:\Talos' -or
-        (Resolve-Path -LiteralPath $testRoot).ProviderPath -ne 'D:\Talos' -or
+    if (!$testFolder.PSIsContainer -or $testFolder.FullName -ne $testRoot -or
+        (Resolve-Path -LiteralPath $testRoot).ProviderPath -ne $testRoot -or
         $testFolder.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-        throw 'Unexpected test deployment directory.'
+        throw "Unexpected test deployment directory: $testRoot"
     }
-    if (Get-Process -Name TalosLauncher -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq 'D:\Talos\TalosLauncher.exe' }) {
-        throw 'D:\Talos\TalosLauncher.exe is in use. Close the test build before deploying.'
+    if (Get-Process -Name TalosLauncher -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $testExe }) {
+        throw "$testExe is in use. Close the test build before deploying."
     }
 
     $buildDirs = @('en-US', 'Lib', 'Resources', 'runtimes', 'wwwroot')
@@ -52,7 +53,7 @@ if (Test-Path -LiteralPath $testRoot) {
     # Validate the complete list before deleting the first file.
     foreach ($item in $artifacts) {
         $resolved = (Resolve-Path -LiteralPath $item.FullName).ProviderPath
-        if ((Split-Path -Parent $resolved) -ne 'D:\Talos' -or $resolved -ne $item.FullName -or
+        if ((Split-Path -Parent $resolved) -ne $testRoot -or $resolved -ne $item.FullName -or
             $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
             throw "Unexpected test artifact $resolved."
         }
@@ -84,8 +85,8 @@ foreach ($oldBin in @(
     }
 }
 
-Write-Host '[4/5] Building TalosLauncher directly to D:\Talos...'
-$buildArgs = @('-c', 'Release', '-p:Platform=x64', '-p:TalosPackagingOutputPath=D:\Talos')
+Write-Host "[4/5] Building TalosLauncher directly to $testRoot..."
+$buildArgs = @('-c', 'Release', '-p:Platform=x64', "-p:TalosPackagingOutputPath=$testRoot\")
 if ($NoRestore) { $buildArgs += '--no-restore' }
 & dotnet build (Join-Path $root 'TalosLauncher.sln') @buildArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -94,4 +95,4 @@ Write-Host '[5/5] Running Core xUnit test suite...'
 & dotnet test (Join-Path $root 'src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj') -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host 'Done! Latest TalosLauncher deployed to D:\Talos\TalosLauncher.exe'
+Write-Host "Done! Latest TalosLauncher built to $testExe"

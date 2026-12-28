@@ -3,6 +3,7 @@ bin/
 obj/
 out/
 publish/
+/TalosLauncher/
 .vs/
 *.user
 *.suo

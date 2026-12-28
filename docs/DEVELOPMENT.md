@@ -59,7 +59,7 @@ WebView2 Runtime `158.x` `WebView2CompositionControl` falls back to opaque/black
 - **Per-channel account selection**. The store records explicit account choices by channel. The launch button and request resolve the same enabled account with a backup. Applying an account or setting a new default clears the previous choice for that channel. With no eligible backup, the game starts using its current session.
 - **Stop-game targeting & keep-open launch**. `AppConfig.CloseAfterLaunch` defaults to `false` so the launcher remains open after starting the game and can invoke `GameLifecycleService.StopAsync`. `GameStatusService.GetCachedStatus` / `RefreshStatusAsync` computes `canStop` via `GameStatusService.IsStopTarget` so only the channel owning the running game process offers Stop, while shared-root peers stay visible as running with stop disabled.
 - **Crash-safe playtime persistence (`GamePlaytime.cs`)**. Tracking writes UTF-8 (no BOM) temp files with `FileOptions.WriteThrough` and `Flush(flushToDisk: true)` before atomic `File.Replace` rotation into `playtime.json.bak` (rotating only when the outgoing primary parses cleanly). Corrupt primaries are quarantined as `playtime.json.corrupt-*` and recovered automatically from `.bak`. Saves are throttled to `30` seconds during active play, with immediate flush on game exit, midnight crossing, `MainWindow.OnWindowClosing` (`GamePlaytime.Flush(stopTracking: true)`), and `AppDomain.CurrentDomain.ProcessExit`; Xel migration calls `GamePlaytime.Reload()` after copying `playtime.json`. `App.Game.Dashboard.TotalPlaytime` renders as `总时长：{0:0.0} 小时` (`Total: {0:0.0} h` in English).
-- **Build output & process safety**. The normal host build writes to `D:\Talos\` as `TalosLauncher.exe`. Keep `src\TalosLauncher.Host\bin\` out of the workspace, keep unit tests isolated to temp directories (never mutating live `%LocalAppData%\TalosLauncher` files or formal user install directories), and never terminate user-owned `TalosLauncher`, `XelLauncher`, or `Hypergryph Launcher` processes (pass `-p:TalosPackagingOutputPath=<tempDir>` to verify builds cleanly if `D:\Talos\TalosLauncher.exe` is currently running).
+- **Build output & process safety**. The normal host build writes to the gitignored same-named repo folder `TalosLauncher\` as `TalosLauncher\TalosLauncher.exe`. Keep `src\TalosLauncher.Host\bin\` out of the workspace, keep unit tests isolated to temp directories (never mutating live `%LocalAppData%\TalosLauncher` files or formal user install directories), and never terminate user-owned `TalosLauncher`, `XelLauncher`, or `Hypergryph Launcher` processes (pass `-p:TalosPackagingOutputPath=<tempDir>` to verify builds cleanly if `TalosLauncher\TalosLauncher.exe` is currently running).
 
 ### 1.7 Shared `LauncherKit` Submodule Governance
 `TalosLauncher` consumes the shared, domain-agnostic foundation (`LauncherKit.Core`, `LauncherKit.Host.Wpf`, and `@launcher-kit/ui`) via the read-only Git submodule at `shared/launcher-kit`.
@@ -89,7 +89,7 @@ installer/
   Languages/                           # ChineseSimplified.isl + Inno-Setup-LICENSE.txt
 scripts/
   bootstrap-third-party.ps1            # Clones pinned Hi3Helper.Plugin.Hypergryph + applies/verifies patch
-  build-deploy.ps1                     # Verifies patch -> builds UI -> D:\Talos\TalosLauncher.exe -> xUnit
+  build-deploy.ps1                     # Verifies patch -> builds UI -> TalosLauncher\TalosLauncher.exe -> xUnit
   package-release.ps1                  # Creates the Inno installer, update ZIP and SHA-256 sidecar
 patches/
   Hi3Helper.Plugin.Core-root-export-delegates.patch  # Tracked SharedStatic.cs GC-rooting patch
@@ -228,7 +228,7 @@ third_party/
 | App configuration | Path | `%LocalAppData%\TalosLauncher\config.json` (plus `.bak` backup) |
 | Playtime statistics | Path | `%LocalAppData%\TalosLauncher\playtime.json` (plus `.bak` backup and `.corrupt-*` quarantine) |
 | Cached assets & WebView2 | Paths | `%LocalAppData%\TalosLauncher\{GameCovers,CustomMedia,CustomToolIcons,BiliAccountVault,WebView2}` |
-| Runtime logs | Paths | `<ExeDir>\logs\app.log` and `<ExeDir>\logs\update.log` (`D:\Talos\logs\` when test-deployed) |
+| Runtime logs | Paths | `<ExeDir>\logs\app.log` and `<ExeDir>\logs\update.log` (`TalosLauncher\logs\` for local test builds) |
 | UI preferences | Path | `%LocalAppData%\TalosLauncher\talos-ui.json` (`UpdateMirror`, `ProtectBiliAccountCache`, etc.) |
 | Channel payloads | Path | `<ExeDir>\load\`, including local Steam payloads in `load\EndSteam` |
 | Application update stage | Path | `<ExeDir>\.talos-update-<id>\`, which contains the verified package, worker and rollback files |
@@ -239,7 +239,7 @@ third_party/
 
 > Use `npm.cmd` and `npx.cmd` in Windows PowerShell to avoid execution policy blocks on `.ps1` shims.
 
-### Clean-Clone Bootstrap & Full Build / Test (`D:\Talos\TalosLauncher.exe`)
+### Clean-Clone Bootstrap & Full Build / Test (`TalosLauncher\TalosLauncher.exe`)
 Install Git, the .NET 10 SDK and Node.js 22 (pinned in `frontend/.nvmrc`; `frontend/package.json` requires `>=22`) with npm. On a fresh checkout, prepare the pinned plugin and install frontend dependencies from the npm lockfile.
 
 ```powershell
@@ -263,14 +263,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-deploy.ps1
 
 1. Runs `bootstrap-third-party.ps1 -VerifyOnly` to verify the plugin and submodule commits, the SevenZip library, and the complete `SharedStatic.cs` patch.
 2. Runs `npm.cmd test` and `npm.cmd run build` in `frontend`. The build includes TypeScript checking via `tsc -b`. Vite writes the bundle to `src\TalosLauncher.Host\wwwroot\`.
-3. Checks the fixed test destination `D:\Talos` for running instances, locked binaries and directory links before removing old program files and bundle directories. Keep `load\`, `logs\` and unrelated root files. The script also removes stale workspace bins (`src\TalosLauncher.Host\bin`, `src\TalosLauncher.Core\bin\x64\Debug`, `src\TalosLauncher.Core.Tests\bin\x64\Debug`).
-4. `dotnet build TalosLauncher.sln -c Release -p:Platform=x64 -p:TalosPackagingOutputPath=D:\Talos` writes directly to `D:\Talos\TalosLauncher.exe`. The script owns this cleanup, so the partial `CleanStaleTalosAssets` target is skipped. Use `-NoRestore` on the script only when the local dependency restore is current. Keep routine test builds out of `out\` and away from installed copies.
+3. Checks the gitignored local test output directory `TalosLauncher\` inside the repository root for running instances, locked binaries and directory links before removing old program files and bundle directories. Keep `load\`, `logs\` and unrelated root files. The script also removes stale workspace bins (`src\TalosLauncher.Host\bin`, `src\TalosLauncher.Core\bin\x64\Debug`, `src\TalosLauncher.Core.Tests\bin\x64\Debug`).
+4. `dotnet build TalosLauncher.sln -c Release -p:Platform=x64 -p:TalosPackagingOutputPath=<repoRoot>\TalosLauncher\` writes directly to `TalosLauncher\TalosLauncher.exe`. The script owns this cleanup, so the partial `CleanStaleTalosAssets` target is skipped. Use `-NoRestore` on the script only when the local dependency restore is current. Keep routine test builds out of `out\` and away from installed copies.
 5. `dotnet test src\TalosLauncher.Core.Tests\TalosLauncher.Core.Tests.csproj -c Release -p:Platform=x64 --no-build --logger 'console;verbosity=normal'` must pass all Core tests.
 
 The xUnit assembly initializer creates a fresh temporary directory per test process and redirects Talos and legacy Xel state before upstream helpers cache their paths. Tests check the resolved data roots and use temporary files throughout. Frontend tests run against an in-memory WebView2 bridge and simulated timers. They require no game installation, sign-in or network access.
 
-### Isolated Verification Build (When `D:\Talos` Is Running)
-If the user already has `D:\Talos\TalosLauncher.exe` running, build into a temporary output directory so `D:\Talos` DLLs stay untouched:
+### Isolated Verification Build (When `TalosLauncher\` Is Running)
+If the user already has `TalosLauncher\TalosLauncher.exe` running, build into a temporary output directory so `TalosLauncher\` DLLs stay untouched:
 
 ```powershell
 Push-Location frontend
@@ -289,7 +289,7 @@ Get-Item -LiteralPath (Join-Path $outDir "TalosLauncher.exe")
 ```
 
 ### Relocating or Re-Cloning the Local Workspace
-No tracked source files or build scripts hardcode the repository path (`scripts/*.ps1` resolve `$root` relative to `$PSScriptRoot`). Runtime user state (`%LocalAppData%\TalosLauncher\`), test deploy output (`D:\Talos\`), and installed app directories remain completely independent of the repo directory.
+No tracked source files or build scripts hardcode the repository path (`scripts/*.ps1` resolve `$root` relative to `$PSScriptRoot`). Runtime user state (`%LocalAppData%\TalosLauncher\`) and installed app directories remain completely independent of the repo directory, and routine local test builds write to the gitignored `TalosLauncher\` subfolder inside the repo.
 
 - **Recommended (clean clone at the new path)**: clone with `git clone --recursive` from `origin` (or run `git submodule update --init --recursive` afterward), set `git config --local push.recurseSubmodules check`, run `.\scripts\bootstrap-third-party.ps1`, run `npm.cmd ci` in `frontend`, then run `.\scripts\build-deploy.ps1`.
 - **Moving an existing working directory in-place**: delete cached `obj/`, `bin/`, and `out/` folders (both at repo root / `src/*` and inside `third_party/`) before rebuilding so NuGet and MSBuild regenerate `project.assets.json` with the new folder path.
@@ -297,11 +297,11 @@ No tracked source files or build scripts hardcode the repository path (`scripts/
 ### Host Smoke Launch Check
 ```powershell
 $env:TALOS_NO_ELEVATE = '1'
-$p = Start-Process -FilePath 'D:\Talos\TalosLauncher.exe' -WorkingDirectory 'D:\Talos' -WindowStyle Hidden -PassThru
+$p = Start-Process -FilePath '.\TalosLauncher\TalosLauncher.exe' -WorkingDirectory '.\TalosLauncher' -WindowStyle Hidden -PassThru
 Start-Sleep -Seconds 4
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 Remove-Item Env:TALOS_NO_ELEVATE -ErrorAction SilentlyContinue
-Get-Content 'D:\Talos\logs\app.log' -Tail 20
+Get-Content '.\TalosLauncher\logs\app.log' -Tail 20
 ```
 
 ### Frontend-Only UI / Pointer DnD Verification
@@ -333,7 +333,7 @@ git tag -a vX.Y.Z -F path\to\release-notes.md
 git push origin vX.Y.Z
 ```
 
-The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from `D:\Talos`. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. The Inno Setup 6 installer uses the Simplified Chinese message file tracked in the installer directory. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
+The workflow publishes the host with `-p:TalosReleaseBuild=true` for self-contained `win-x64` output. It also sets `TalosPackagingOutputPath` to keep the build separate from the local `TalosLauncher\` test folder. Keep the architecture and self-contained settings on the host so the plugin project references can restore using their own target frameworks. The Inno Setup 6 installer uses the Simplified Chinese message file tracked in the installer directory. [Host project](../src/TalosLauncher.Host/TalosLauncher.Host.csproj)
 
 For `vX.Y.Z`, the release assets are `TalosLauncher-X.Y.Z-win-x64-setup.exe`, `TalosLauncher-X.Y.Z-win-x64-update.zip`, and `TalosLauncher-X.Y.Z-win-x64-update.zip.sha256`. The archive contains application files at its root. The workflow passes the generated ZIP to `AppUpdateTests.ValidatesBuiltReleaseArchive` through `TALOS_UPDATE_PACKAGE_TEST_PATH` before publishing. [Packaging script](../scripts/package-release.ps1)
 
