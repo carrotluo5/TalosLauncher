@@ -2,6 +2,10 @@ import {
   closeActionToPatch,
   postLaunchActionToPatch,
   resolvePostLaunchAction,
+  SettingsActionRow,
+  SettingsGroup,
+  SettingsSegmented,
+  SettingsToggle,
   trayVisibilityToPatch,
   type CloseWindowAction,
   type PostLaunchAction,
@@ -9,12 +13,6 @@ import {
 import { FolderOpen, ShieldAlert } from 'lucide-react';
 import { rpc } from '../../../bridge/client';
 import type { AppSettingsDto, WindowStateDto } from '../../../bridge/types';
-import {
-  SettingsActionRow,
-  SettingsGroup,
-  SettingsSegmented,
-  SettingsToggle,
-} from './SettingsControls';
 
 const POST_LAUNCH_OPTIONS: ReadonlyArray<{
   value: PostLaunchAction;

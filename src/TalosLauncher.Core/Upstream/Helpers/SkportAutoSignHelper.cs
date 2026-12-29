@@ -1,7 +1,4 @@
-using Microsoft.Win32;
 using System;
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,9 +16,6 @@ namespace XelLauncher.Helpers
 
     public static class SkportAutoSignHelper
     {
-        private const string StartupValueName = "XelLauncherSkportAutoSign";
-        private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-
         public static async Task<SkportAutoSignResult> RunIfDueAsync(
             Func<AppConfig, bool> enabledSelector,
             IProgress<string> progress = null,
@@ -80,33 +74,6 @@ namespace XelLauncher.Helpers
         {
             SkportLogStore.Append(message);
             progress?.Report(message);
-        }
-
-        public static void ApplyStartupRegistration(bool enabled)
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: true)
-                ?? Registry.CurrentUser.CreateSubKey(StartupRunKey, writable: true);
-
-            if (!enabled)
-            {
-                key.DeleteValue(StartupValueName, throwOnMissingValue: false);
-                return;
-            }
-
-            var exe = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(exe))
-                exe = Process.GetCurrentProcess().MainModule?.FileName;
-            if (string.IsNullOrWhiteSpace(exe))
-                exe = ApplicationExecutablePath();
-
-            key.SetValue(StartupValueName, $"\"{exe}\" --skport-auto-sign");
-        }
-
-        private static string ApplicationExecutablePath()
-        {
-            var path = Process.GetCurrentProcess().MainModule?.FileName;
-            if (!string.IsNullOrWhiteSpace(path)) return path;
-            return Path.ChangeExtension(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), ".exe");
         }
     }
 }

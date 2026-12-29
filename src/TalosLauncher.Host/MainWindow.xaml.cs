@@ -250,11 +250,6 @@ namespace TalosLauncher.Host
             }
         }
 
-        public void ToggleMaximize()
-        {
-            // Window size is fixed to match the official launcher layout; maximizing is disabled.
-        }
-
         public object GetWindowStateDto() => new
         {
             isMaximized = WindowState == WindowState.Maximized,

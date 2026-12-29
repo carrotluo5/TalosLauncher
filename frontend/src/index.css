@@ -11,18 +11,12 @@
     --accent-glow: rgba(253, 252, 0, 0.34);
     --surface-glass: rgba(24, 23, 26, 0.58);
     --surface-glass-hover: rgba(58, 56, 64, 0.78);
-    --surface-glass-strong: rgba(24, 23, 26, 0.80);
-    --surface-elevated: rgba(29, 30, 36, 0.94);
   }
 
   * {
     box-sizing: border-box;
     user-select: none;
     -webkit-user-drag: none;
-  }
-
-  [draggable="true"] {
-    -webkit-user-drag: element;
   }
 
   :is(

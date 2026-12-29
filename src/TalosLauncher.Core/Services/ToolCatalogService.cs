@@ -423,7 +423,12 @@ namespace TalosLauncher.Core.Services
                 RemoveIdFromOrder(prefs, canonical, trimmedId);
             });
 
-            CleanupUnusedIconFiles(updatedCfg ?? ConfigHelper.Load(), removedPaths);
+            var activeCfg = updatedCfg ?? ConfigHelper.Load();
+            var referenced = activeCfg?.CustomToolLinks?.Values
+                .Where(list => list != null)
+                .SelectMany(list => list)
+                .Select(item => item?.IconPath);
+            WebsiteIconService.CleanupUnusedIconFiles(referenced, removedPaths);
             return GetState(canonical);
         }
 
@@ -645,49 +650,6 @@ namespace TalosLauncher.Core.Services
                 .ToList();
             foreach (var key in matchingKeys)
                 dict.Remove(key);
-        }
-
-        private static void CleanupUnusedIconFiles(AppConfig cfg, IReadOnlyList<string> candidates)
-        {
-            if (candidates == null || candidates.Count == 0) return;
-
-            var referencedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (cfg?.CustomToolLinks != null)
-            {
-                foreach (var list in cfg.CustomToolLinks.Values)
-                {
-                    if (list == null) continue;
-                    foreach (var item in list)
-                    {
-                        if (string.IsNullOrWhiteSpace(item?.IconPath)) continue;
-                        try
-                        {
-                            referencedPaths.Add(Path.GetFullPath(item.IconPath));
-                        }
-                        catch
-                        {
-                        }
-                    }
-                }
-            }
-
-            foreach (var rawPath in candidates)
-            {
-                if (string.IsNullOrWhiteSpace(rawPath)) continue;
-                try
-                {
-                    var full = Path.GetFullPath(rawPath);
-                    if (!referencedPaths.Contains(full) &&
-                        WebsiteIconService.IsPathInsideCustomToolIconsDir(full) &&
-                        File.Exists(full))
-                    {
-                        File.Delete(full);
-                    }
-                }
-                catch
-                {
-                }
-            }
         }
     }
 }

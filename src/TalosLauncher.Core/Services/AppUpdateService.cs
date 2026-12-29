@@ -22,7 +22,6 @@ namespace TalosLauncher.Core.Services
 
     public sealed partial class AppUpdateService
     {
-        private const string PackageFileName = "update.zip";
         private static readonly IReadOnlySet<string> ProtectedTopLevelEntries =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {

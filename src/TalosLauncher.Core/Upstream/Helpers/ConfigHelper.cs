@@ -307,7 +307,6 @@ namespace XelLauncher.Helpers
                        game.AddedManually == false &&
                        string.IsNullOrWhiteSpace(game.RootPath);
             });
-            cfg.UpdateState ??= new AppUpdateState();
             cfg.GameStatusCache ??= new();
             cfg.AccountSdkDirectories ??= new();
             cfg.SharedRoots ??= new();
@@ -335,7 +334,6 @@ namespace XelLauncher.Helpers
                 }
             }
             cfg.CustomToolLinks ??= new();
-            cfg.NoticePanelCollapsed ??= new();
             if (cfg.PendingLinkedClientDetach != null)
                 cfg.PendingLinkedClientDetach.LinkedFiles ??= new();
             cfg.ServerPayloadAutoUpdateProfiles ??=

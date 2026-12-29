@@ -129,22 +129,12 @@ namespace TalosLauncher.Host.Bridge.Handlers
                     await _window.Dispatcher.InvokeAsync(() => _window.WindowState = System.Windows.WindowState.Minimized);
                     return true;
 
-                case "window.toggleMaximize":
-                    return await _window.Dispatcher.InvokeAsync(() =>
-                    {
-                        _window.ToggleMaximize();
-                        return _window.GetWindowStateDto();
-                    });
-
                 case "window.close":
                 {
                     var force = BridgeArgReader.GetBool(args, "force") ?? false;
                     await _window.Dispatcher.InvokeAsync(() => _window.RequestClose(force));
                     return true;
                 }
-
-                case "window.getState":
-                    return await _window.Dispatcher.InvokeAsync(() => _window.GetWindowStateDto());
 
                 case "window.setOverlayMode":
                 {

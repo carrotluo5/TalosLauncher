@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowDownToLine, CheckCircle2 } from 'lucide-react';
 import { rpc } from '../../../bridge/client';
 import type { ImportLegacyOptions, LegacyDetectionDto } from '../../../bridge/types';
-import { SettingsGroup, SettingsToggle } from './SettingsControls';
+import { SettingsGroup, SettingsToggle } from '@launcher-kit/ui';
 
 export function MigrationTab({
   migration,

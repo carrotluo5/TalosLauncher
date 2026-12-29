@@ -55,5 +55,10 @@ namespace TalosLauncher.Core.Services
 
         public static bool IsPathInsideCustomToolIconsDir(string filePath) =>
             KitIconService.IsPathInsideDirectory(filePath, LauncherPaths.CustomToolIconsDir);
+
+        public static void CleanupUnusedIconFiles(
+            IEnumerable<string> referencedPaths,
+            IEnumerable<string> candidatePaths) =>
+            KitIconService.CleanupUnusedIconFiles(LauncherPaths.CustomToolIconsDir, referencedPaths, candidatePaths);
     }
 }

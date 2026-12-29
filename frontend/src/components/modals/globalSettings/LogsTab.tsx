@@ -1,5 +1,5 @@
 import { rpc } from '../../../bridge/client';
-import { LogsViewer } from './SettingsControls';
+import { LogsViewer } from '@launcher-kit/ui';
 
 export function LogsTab({
   logsDir,

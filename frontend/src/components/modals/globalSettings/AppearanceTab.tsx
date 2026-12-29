@@ -1,5 +1,5 @@
 import type { AppSettingsDto } from '../../../bridge/types';
-import { AccentSwatchGrid, SettingsGroup, SettingsToggle } from './SettingsControls';
+import { AccentSwatchGrid, SettingsGroup, SettingsToggle } from '@launcher-kit/ui';
 
 const ACCENT_OPTIONS = [
   {
