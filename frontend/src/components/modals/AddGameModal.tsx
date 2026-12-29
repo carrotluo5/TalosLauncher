@@ -1,26 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { clampStageDragGhost, useVerticalDockDrag } from '@launcher-kit/ui';
 import { Check, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { isWebView2 } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
 import { getChannelShortTag } from '../../utils/format';
 import { ModalShell } from './ModalShell';
 
-interface PointerDragSession {
-  source: 'left' | 'right';
+interface DockDragItem {
   iconName: string;
   displayName: string;
   iconUrl: string;
   round: boolean;
   family: string;
   channel: string;
-  pointerId: number;
-  captureTarget: HTMLElement;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  active: boolean;
 }
 
 export function AddGameModal() {
@@ -31,172 +24,42 @@ export function AddGameModal() {
   const reorderGames = useLauncherStore((s) => s.reorderGames);
   const closeModal = useLauncherStore((s) => s.closeModal);
 
-  const [drag, setDrag] = useState<PointerDragSession | null>(null);
-  const [insertSlot, setInsertSlot] = useState<number | null>(null);
-  const [overLeftDock, setOverLeftDock] = useState(false);
-
-  const leftDockRef = useRef<HTMLDivElement | null>(null);
-  const leftItemRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const dragRef = useRef<PointerDragSession | null>(null);
-  const gamesRef = useRef(games);
-  gamesRef.current = games;
-
   const endfieldChannels = channels.filter((c) => c.family === 'Endfield');
   const arknightsChannels = channels.filter((c) => c.family === 'Arknights');
   const useNativeAssets = isWebView2();
 
-  const evaluateDropZone = (clientX: number, clientY: number) => {
-    const dockEl = leftDockRef.current;
-    if (!dockEl) return { inDock: false, slot: null as number | null };
-
-    const rect = dockEl.getBoundingClientRect();
-    const inDock =
-      clientX >= rect.left - 16 &&
-      clientX <= rect.right + 16 &&
-      clientY >= rect.top - 12 &&
-      clientY <= rect.bottom + 12;
-
-    if (!inDock) {
-      return { inDock: false, slot: null as number | null };
-    }
-
-    const currentGames = gamesRef.current;
-    let slot = currentGames.length;
-    for (let i = 0; i < currentGames.length; i++) {
-      const el = leftItemRefs.current[currentGames[i].iconName];
-      if (!el) continue;
-      const itemRect = el.getBoundingClientRect();
-      if (clientY < itemRect.top + itemRect.height / 2) {
-        slot = i;
-        break;
+  const {
+    drag,
+    insertSlot,
+    overLeftDock,
+    isDraggingActive,
+    isRemovingFromLeft,
+    leftDockRef,
+    setLeftItemRef,
+    startPointerDrag,
+  } = useVerticalDockDrag<DockDragItem>({
+    items: games.map((g) => ({
+      iconName: g.iconName,
+      displayName: g.displayName,
+      iconUrl: g.iconUrl,
+      round: g.roundIconCorners,
+      family: g.family,
+      channel: g.channel,
+    })),
+    getId: (item) => item.iconName,
+    onReorder: reorderGames,
+    onRemoveFromLeft: (item) => removeGame(item.iconName),
+    onDropFromRight: async (item, slot) => {
+      if (!useLauncherStore.getState().games.some((g) => g.iconName === item.iconName)) {
+        await addGame(item.iconName);
       }
-    }
-
-    return { inDock: true, slot };
-  };
-
-  useEffect(() => {
-    const clearDrag = () => {
-      const cur = dragRef.current;
-      if (!cur) return;
-      dragRef.current = null;
-      if (cur.captureTarget.hasPointerCapture(cur.pointerId)) {
-        cur.captureTarget.releasePointerCapture(cur.pointerId);
-      }
-      setDrag(null);
-      setOverLeftDock(false);
-      setInsertSlot(null);
-    };
-
-    const handlePointerMove = (e: PointerEvent) => {
-      const cur = dragRef.current;
-      if (cur?.pointerId !== e.pointerId) return;
-
-      const movedEnough =
-        cur.active || Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY) >= 5;
-
-      const updated: PointerDragSession = {
-        ...cur,
-        x: e.clientX,
-        y: e.clientY,
-        active: movedEnough,
-      };
-      dragRef.current = updated;
-
-      if (!movedEnough) return;
-
-      setDrag(updated);
-      const { inDock, slot } = evaluateDropZone(e.clientX, e.clientY);
-      setOverLeftDock(inDock);
-      setInsertSlot(slot);
-    };
-
-    const finishDrag = async (e: PointerEvent) => {
-      const cur = dragRef.current;
-      if (cur?.pointerId !== e.pointerId) return;
-      clearDrag();
-
-      if (!cur.active) return;
-
-      const { inDock, slot } = evaluateDropZone(e.clientX, e.clientY);
-      const currentGames = gamesRef.current;
-
-      if (cur.source === 'left') {
-        if (!inDock) {
-          await removeGame(cur.iconName);
-          return;
-        }
-
-        const fromIdx = currentGames.findIndex((g) => g.iconName === cur.iconName);
-        if (fromIdx < 0 || slot === null) return;
-
-        let targetIdx = slot;
-        if (fromIdx < targetIdx) targetIdx -= 1;
-        targetIdx = Math.max(0, Math.min(currentGames.length - 1, targetIdx));
-        if (targetIdx !== fromIdx) {
-          const copy = [...currentGames];
-          const [moved] = copy.splice(fromIdx, 1);
-          copy.splice(targetIdx, 0, moved);
-          await reorderGames(copy.map((g) => g.iconName));
-        }
-        return;
-      }
-
-      // Source === 'right': add at dropped slot when released over the left icon dock
-      if (!inDock || slot === null) return;
-
-      if (!currentGames.some((g) => g.iconName === cur.iconName)) {
-        await addGame(cur.iconName);
-      }
-
       const latest = useLauncherStore.getState().games;
-      const ordered = latest.map((g) => g.iconName).filter((id) => id !== cur.iconName);
+      const ordered = latest.map((g) => g.iconName).filter((id) => id !== item.iconName);
       const clampedSlot = Math.max(0, Math.min(ordered.length, slot));
-      ordered.splice(clampedSlot, 0, cur.iconName);
+      ordered.splice(clampedSlot, 0, item.iconName);
       await reorderGames(ordered);
-    };
-
-    const handlePointerCancel = (e: PointerEvent) => {
-      if (dragRef.current?.pointerId === e.pointerId) clearDrag();
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', finishDrag);
-    window.addEventListener('pointercancel', handlePointerCancel);
-    window.addEventListener('lostpointercapture', handlePointerCancel);
-    window.addEventListener('blur', clearDrag);
-
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', finishDrag);
-      window.removeEventListener('pointercancel', handlePointerCancel);
-      window.removeEventListener('lostpointercapture', handlePointerCancel);
-      window.removeEventListener('blur', clearDrag);
-      clearDrag();
-    };
-  }, [addGame, removeGame, reorderGames]);
-
-  const startPointerDrag = (
-    e: React.PointerEvent<HTMLElement>,
-    session: Omit<PointerDragSession, 'pointerId' | 'captureTarget' | 'startX' | 'startY' | 'x' | 'y' | 'active'>,
-  ) => {
-    if (e.button !== 0 || dragRef.current) return;
-    if ((e.target as HTMLElement)?.closest('[data-no-drag="true"]')) return;
-
-    e.preventDefault();
-    if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
-    const initial: PointerDragSession = {
-      ...session,
-      pointerId: e.pointerId,
-      captureTarget: e.currentTarget,
-      startX: e.clientX,
-      startY: e.clientY,
-      x: e.clientX,
-      y: e.clientY,
-      active: false,
-    };
-    dragRef.current = initial;
-  };
+    },
+  });
 
   const resetCanonicalOrder = () => {
     const canonicalIdx = new Map(channels.map((ch, idx) => [ch.iconName, idx]));
@@ -205,9 +68,6 @@ export function AddGameModal() {
     );
     void reorderGames(sorted.map((g) => g.iconName));
   };
-
-  const isDraggingActive = Boolean(drag?.active);
-  const isRemovingFromLeft = Boolean(drag?.active && drag.source === 'left' && !overLeftDock);
 
   const renderGroup = (label: string, list: typeof channels) => {
     if (list.length === 0) return null;
@@ -226,7 +86,7 @@ export function AddGameModal() {
           {list.map((ch) => {
             const canDragRight = !ch.isConfigured;
             const isBeingDragged =
-              isDraggingActive && drag?.source === 'right' && drag.iconName === ch.iconName;
+              isDraggingActive && drag?.source === 'right' && drag.item.iconName === ch.iconName;
 
             return (
               <div
@@ -234,8 +94,7 @@ export function AddGameModal() {
                 data-testid={`channel-card-${ch.iconName}`}
                 onPointerDown={(e) => {
                   if (!canDragRight) return;
-                  startPointerDrag(e, {
-                    source: 'right',
+                  startPointerDrag(e, 'right', {
                     iconName: ch.iconName,
                     displayName: ch.labelZh,
                     iconUrl: ch.iconUrl,
@@ -349,20 +208,17 @@ export function AddGameModal() {
               <>
                 {games.map((g, idx) => {
                   const isDraggingThis =
-                    isDraggingActive && drag?.source === 'left' && drag.iconName === g.iconName;
+                    isDraggingActive && drag?.source === 'left' && drag.item.iconName === g.iconName;
                   const showBefore = isDraggingActive && overLeftDock && insertSlot === idx;
                   const shortTag = getChannelShortTag(g.channel);
 
                   return (
                     <div
                       key={g.iconName}
-                      ref={(el) => {
-                        leftItemRefs.current[g.iconName] = el;
-                      }}
+                      ref={(el) => setLeftItemRef(g.iconName, el)}
                       data-testid={`dock-item-${g.iconName}`}
                       onPointerDown={(e) =>
-                        startPointerDrag(e, {
-                          source: 'left',
+                        startPointerDrag(e, 'left', {
                           iconName: g.iconName,
                           displayName: g.displayName,
                           iconUrl: g.iconUrl,
@@ -455,18 +311,10 @@ export function AddGameModal() {
       {drag?.active &&
         typeof document !== 'undefined' &&
         (() => {
-          const minX = useNativeAssets ? 146 : 158;
-          const maxX = useNativeAssets ? 1238 : 1250;
-          const minY = useNativeAssets ? 42 : 54;
-          const maxY = useNativeAssets
-            ? isRemovingFromLeft
-              ? 674
-              : 698
-            : isRemovingFromLeft
-              ? 686
-              : 710;
-          const ghostX = Math.min(Math.max(drag.x, minX), maxX);
-          const ghostY = Math.min(Math.max(drag.y, minY), maxY);
+          const { x: ghostX, y: ghostY } = clampStageDragGhost(drag.x, drag.y, {
+            nativeHost: useNativeAssets,
+            removing: isRemovingFromLeft,
+          });
 
           return createPortal(
             <div
@@ -480,14 +328,14 @@ export function AddGameModal() {
               }}
             >
               <ChannelThumb
-                iconUrl={useNativeAssets ? drag.iconUrl : ''}
-                alt={drag.displayName}
-                tag={drag.family === 'Endfield' ? 'EF' : 'AK'}
-                round={drag.round}
+                iconUrl={useNativeAssets ? drag.item.iconUrl : ''}
+                alt={drag.item.displayName}
+                tag={drag.item.family === 'Endfield' ? 'EF' : 'AK'}
+                round={drag.item.round}
                 size="dock"
               />
               <span className="absolute -bottom-1 right-0 rounded-full bg-[#1D1E24] px-1.5 py-px font-mono-tech text-[10px] font-bold text-white shadow">
-                {getChannelShortTag(drag.channel)}
+                {getChannelShortTag(drag.item.channel)}
               </span>
               {isRemovingFromLeft && (
                 <div className="absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-500 px-2 py-0.5 text-center text-[10px] font-semibold text-white shadow">

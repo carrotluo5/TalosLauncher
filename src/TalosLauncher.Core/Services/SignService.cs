@@ -17,6 +17,9 @@ namespace TalosLauncher.Core.Services
         private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string SkylandStartupValueName = "TalosLauncherSkylandAutoSign";
         private const string SkportStartupValueName = "TalosLauncherSkportAutoSign";
+        private const int QrStatusWaitScan = 100;
+        private const int QrStatusWaitConfirm = 101;
+        private const int QrStatusExpired = 102;
 
         public static event Action<SignProgressEvent> SignProgress;
         public static event Action<string> SkylandTokensChanged;
@@ -84,7 +87,7 @@ namespace TalosLauncher.Core.Services
                 };
             }
 
-            if (status.Status == 102)
+            if (status.Status == QrStatusExpired)
             {
                 return new SkylandQrPollDto
                 {
@@ -96,8 +99,8 @@ namespace TalosLauncher.Core.Services
 
             string msg = status.Status switch
             {
-                100 => Localizer.GetRequiredString("App.Skyland.Progress.WaitScan"),
-                101 => Localizer.GetRequiredString("App.Skyland.Progress.WaitConfirm"),
+                QrStatusWaitScan => Localizer.GetRequiredString("App.Skyland.Progress.WaitScan"),
+                QrStatusWaitConfirm => Localizer.GetRequiredString("App.Skyland.Progress.WaitConfirm"),
                 _ => string.IsNullOrWhiteSpace(status.Message) ? "等待扫码..." : status.Message
             };
 

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react';
+import { bindModalEscape } from '@launcher-kit/ui';
 import { AnimatePresence, useIsPresent } from 'framer-motion';
 import { useLauncherStore, type ModalKind } from '../../store/useLauncherStore';
 import { ModalBackdrop, ModalShell } from './ModalShell';
@@ -70,19 +71,6 @@ function DialogContent({ kind, unavailable }: { kind: NonNullable<ModalKind>; un
     return <Dialog />;
   }
   return <DeferredDialog resource={deferred[kind]} />;
-}
-
-export function bindModalEscape(
-  target: Pick<Window, 'addEventListener' | 'removeEventListener'>,
-  close: () => void,
-) {
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-    event.preventDefault();
-    close();
-  };
-  target.addEventListener('keydown', onKeyDown);
-  return () => target.removeEventListener('keydown', onKeyDown);
 }
 
 export function ModalHost({ warm }: { warm: boolean }) {

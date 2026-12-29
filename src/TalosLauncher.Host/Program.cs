@@ -1,10 +1,8 @@
 using System;
-using System.Diagnostics;
 using System.Linq;
-using System.Security.Principal;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
+using LauncherKit.Host.Wpf;
 using TalosLauncher.Core.Services;
 using XelLauncher.Helpers;
 
@@ -13,6 +11,16 @@ namespace TalosLauncher.Host
     public static class Program
     {
         private static Mutex _singleInstanceMutex;
+
+        private static readonly HostStartupOptions StartupOptions = new()
+        {
+            AppName = "TalosLauncher",
+            SingleInstanceMutexName = @"Local\TalosLauncher.SingleInstance",
+            NoElevateEnvVar = "TALOS_NO_ELEVATE",
+            ShouldRequireAdmin = () => TalosUiPreferences.Load().RequireAdminOnStartup,
+            LogError = LogHelper.LogError,
+            LogFilePathProvider = () => System.IO.Path.Combine(LauncherPaths.LogsDir, "app.log")
+        };
 
         [STAThread]
         public static void Main(string[] args)
@@ -44,63 +52,21 @@ namespace TalosLauncher.Host
                 return;
             }
 
-            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            {
-                if (e.ExceptionObject is Exception ex)
-                    LogHelper.LogError(ex, "UnhandledException");
-            };
+            HostStartupGuard.AttachGlobalExceptionHandlers(StartupOptions.LogError);
 
-            TaskScheduler.UnobservedTaskException += (_, e) =>
-            {
-                LogHelper.LogError(e.Exception, "UnobservedTaskException");
-                e.SetObserved();
-            };
-
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19045))
-            {
-                MessageBox.Show(
-                    "TalosLauncher 需要 Windows 10 22H2（内部版本 19045）或更高版本。",
-                    "系统版本不受支持",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+            if (!HostStartupGuard.EnsureSupportedWindowsOrNotify(StartupOptions))
                 return;
-            }
 
             var forceElevate = args.Any(a => string.Equals(a, "--elevate", StringComparison.OrdinalIgnoreCase));
-            var noElevate = Environment.GetEnvironmentVariable("TALOS_NO_ELEVATE") == "1";
-            var wantElevate = forceElevate ||
-                              (!Debugger.IsAttached && !noElevate && TalosUiPreferences.Load().RequireAdminOnStartup);
+            if (HostStartupGuard.TryElevateIfNeeded(args, StartupOptions))
+                return;
 
-            if (wantElevate && !IsRunningAsAdministrator())
-            {
-                try
-                {
-                    var passthroughArgs = args
-                        .Where(a => !string.Equals(a, "--elevate", StringComparison.OrdinalIgnoreCase))
-                        .Select(QuoteArgument);
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = Environment.ProcessPath!,
-                        Arguments = string.Join(" ", passthroughArgs),
-                        UseShellExecute = true,
-                        Verb = "runas"
-                    });
-                    return;
-                }
-                catch (System.ComponentModel.Win32Exception)
-                {
-                    // Continue non-elevated if the user cancels UAC.
-                }
-            }
-
-            _singleInstanceMutex = TryCreateSingleInstance(waitForPrevious: forceElevate);
+            _singleInstanceMutex = HostStartupGuard.AcquireSingleInstance(
+                StartupOptions.SingleInstanceMutexName,
+                waitForPrevious: forceElevate);
             if (_singleInstanceMutex == null)
             {
-                MessageBox.Show(
-                    "TalosLauncher 已在运行，请勿重复打开。",
-                    "TalosLauncher",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                HostStartupGuard.NotifyAlreadyRunning(StartupOptions.AppName);
                 return;
             }
 
@@ -113,84 +79,27 @@ namespace TalosLauncher.Host
                 app.InitializeComponent();
                 var startHidden = args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase) ||
                                                 string.Equals(a, "t", StringComparison.OrdinalIgnoreCase));
-                var mainWindow = new MainWindow(IsRunningAsAdministrator(), startHidden);
+                var mainWindow = new MainWindow(HostStartupGuard.IsRunningAsAdministrator(), startHidden);
                 app.MainWindow = mainWindow;
                 app.Run(mainWindow);
             }
+            catch (Exception ex)
+            {
+                LogHelper.LogError(ex, "FatalStartup");
+                HostStartupGuard.NotifyFatalStartup(
+                    StartupOptions.AppName,
+                    ex,
+                    StartupOptions.LogFilePathProvider());
+            }
             finally
             {
-                ReleaseSingleInstance();
+                HostStartupGuard.ReleaseMutex(ref _singleInstanceMutex);
             }
         }
 
-        internal static bool IsRunningAsAdministrator()
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            var principal = new WindowsPrincipal(identity);
-            return principal.IsInRole(WindowsBuiltInRole.Administrator);
-        }
+        internal static bool IsRunningAsAdministrator() => HostStartupGuard.IsRunningAsAdministrator();
 
-        internal static void RelaunchAsAdministrator()
-        {
-            if (IsRunningAsAdministrator()) return;
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = Environment.ProcessPath!,
-                    Arguments = "--elevate",
-                    UseShellExecute = true,
-                    Verb = "runas"
-                });
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                return;
-            }
-
-            ReleaseSingleInstance();
-            Application.Current?.Shutdown();
-        }
-
-        private static Mutex TryCreateSingleInstance(bool waitForPrevious)
-        {
-            var attempts = waitForPrevious ? 20 : 1;
-            for (var i = 0; i < attempts; i++)
-            {
-                try
-                {
-                    var mutex = new Mutex(false, @"Local\TalosLauncher.SingleInstance", out var createdNew);
-                    if (createdNew) return mutex;
-                    mutex.Dispose();
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // An elevated instance can temporarily hold the mutex while handing off.
-                }
-
-                if (i + 1 < attempts)
-                    Thread.Sleep(150);
-            }
-
-            return null;
-        }
-
-        private static void ReleaseSingleInstance()
-        {
-            var mutex = Interlocked.Exchange(ref _singleInstanceMutex, null);
-            if (mutex == null) return;
-            try
-            {
-                mutex.Dispose();
-            }
-            catch
-            {
-            }
-        }
-
-        private static string QuoteArgument(string argument) =>
-            string.IsNullOrEmpty(argument) || argument.Any(char.IsWhiteSpace) || argument.Contains('"')
-                ? '"' + argument.Replace("\\", "\\\\").Replace("\"", "\\\"") + '"'
-                : argument;
+        internal static void RelaunchAsAdministrator() =>
+            HostStartupGuard.RelaunchAsAdministrator(ref _singleInstanceMutex);
     }
 }

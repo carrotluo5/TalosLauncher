@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using LauncherKit.Core.Bilibili;
+using LauncherKit.Core.IO;
 using XelLauncher.Helpers;
 
 namespace TalosLauncher.Core.Services
@@ -77,17 +78,17 @@ namespace TalosLauncher.Core.Services
             foreach (var dir in Directory.EnumerateDirectories(tempRoot, "gamecache_*"))
             {
                 var name = Path.GetFileName(dir);
-                if (!BilibiliCacheSafety.IsValidCacheDirName(name) || BilibiliCacheSafety.IsReparsePoint(dir))
+                if (!BilibiliCacheSafety.IsValidCacheDirName(name) || AtomicFileOps.IsReparsePoint(dir))
                     continue;
                 var dbPath = Path.Combine(dir, AccountDbName);
-                if (!File.Exists(dbPath) || BilibiliCacheSafety.IsReparsePoint(dbPath))
+                if (!File.Exists(dbPath) || AtomicFileOps.IsReparsePoint(dbPath))
                     continue;
                 try
                 {
                     var fi = new FileInfo(dbPath);
                     if (fi.Length is <= 0 or > BilibiliCacheSafety.MaxDbBytes)
                         continue;
-                    var hash = BilibiliCacheSafety.ComputeSha256(dbPath);
+                    var hash = AtomicFileOps.ComputeSha256(dbPath);
                     map[name] = $"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}:{hash}";
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -223,7 +224,7 @@ namespace TalosLauncher.Core.Services
         {
             if (!BilibiliCacheSafety.IsValidCacheDirName(cacheDirName) ||
                 !Directory.Exists(liveDir) ||
-                BilibiliCacheSafety.IsReparsePoint(liveDir))
+                AtomicFileOps.IsReparsePoint(liveDir))
                 return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
 
             var liveDb = Path.Combine(liveDir, AccountDbName);
@@ -256,8 +257,8 @@ namespace TalosLauncher.Core.Services
                 {
                     var src = Path.Combine(liveDir, relative.Replace('/', Path.DirectorySeparatorChar));
                     var dst = Path.Combine(dataDir, relative.Replace('/', Path.DirectorySeparatorChar));
-                    BilibiliCacheSafety.CopyFileShared(src, dst, BilibiliCacheSafety.MaxFileBytes);
-                    verifiedHashes[relative] = BilibiliCacheSafety.ComputeSha256(dst);
+                    AtomicFileOps.CopyFileShared(src, dst, BilibiliCacheSafety.MaxFileBytes);
+                    verifiedHashes[relative] = AtomicFileOps.ComputeSha256(dst);
                 }
 
                 var stagedDb = Path.Combine(dataDir, AccountDbName);
@@ -280,7 +281,7 @@ namespace TalosLauncher.Core.Services
                     JsonSerializer.Serialize(meta, JsonOptions),
                     new UTF8Encoding(false));
 
-                BilibiliCacheSafety.ReplaceDirectoryAtomic(staging, channelVaultDir);
+                AtomicFileOps.ReplaceDirectoryAtomic(staging, channelVaultDir);
                 LogHelper.Log($"[BiliVault] 已备份 {canonical} 本地账号缓存（{cacheDirName}，{stagedRows} 个账号，{verifiedHashes.Count} 个文件）。");
                 return new BiliVaultResult(BiliVaultAction.BackedUp, cacheDirName, stagedRows);
             }
@@ -291,7 +292,7 @@ namespace TalosLauncher.Core.Services
             }
             finally
             {
-                BilibiliCacheSafety.TryDeleteDirectory(staging);
+                AtomicFileOps.TryDeleteDirectory(staging);
             }
         }
 
@@ -309,7 +310,7 @@ namespace TalosLauncher.Core.Services
                 return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
 
             var dataDir = Path.Combine(channelVaultDir, DataDirName);
-            if (!Directory.Exists(dataDir) || BilibiliCacheSafety.IsReparsePoint(dataDir))
+            if (!Directory.Exists(dataDir) || AtomicFileOps.IsReparsePoint(dataDir))
                 return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
 
             var vaultDb = Path.Combine(dataDir, AccountDbName);
@@ -319,16 +320,16 @@ namespace TalosLauncher.Core.Services
             foreach (var (relative, expectedHash) in meta.Files)
             {
                 var vaultFile = Path.Combine(dataDir, relative.Replace('/', Path.DirectorySeparatorChar));
-                if (!File.Exists(vaultFile) || BilibiliCacheSafety.IsReparsePoint(vaultFile))
+                if (!File.Exists(vaultFile) || AtomicFileOps.IsReparsePoint(vaultFile))
                     return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
                 var fi = new FileInfo(vaultFile);
                 if (!ShouldIncludeCacheFile(relative, fi.Length))
                     return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
-                if (!string.Equals(BilibiliCacheSafety.ComputeSha256(vaultFile), expectedHash, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(AtomicFileOps.ComputeSha256(vaultFile), expectedHash, StringComparison.OrdinalIgnoreCase))
                     return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
             }
 
-            if (Directory.Exists(liveDir) && BilibiliCacheSafety.IsReparsePoint(liveDir))
+            if (Directory.Exists(liveDir) && AtomicFileOps.IsReparsePoint(liveDir))
                 return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
 
             Directory.CreateDirectory(liveDir);
@@ -337,7 +338,7 @@ namespace TalosLauncher.Core.Services
                 var src = Path.Combine(dataDir, relative.Replace('/', Path.DirectorySeparatorChar));
                 var dst = Path.Combine(liveDir, relative.Replace('/', Path.DirectorySeparatorChar));
                 var dstDir = Path.GetDirectoryName(dst)!;
-                if (Directory.Exists(dstDir) && BilibiliCacheSafety.IsReparsePoint(dstDir))
+                if (Directory.Exists(dstDir) && AtomicFileOps.IsReparsePoint(dstDir))
                     return new BiliVaultResult(BiliVaultAction.None, cacheDirName, 0);
                 Directory.CreateDirectory(dstDir);
                 var tempDst = dst + ".talos-tmp-" + Guid.NewGuid().ToString("N");
@@ -380,11 +381,11 @@ namespace TalosLauncher.Core.Services
             foreach (var dir in Directory.EnumerateDirectories(tempRoot, "gamecache_*"))
             {
                 var name = Path.GetFileName(dir);
-                if (!BilibiliCacheSafety.IsValidCacheDirName(name) || BilibiliCacheSafety.IsReparsePoint(dir))
+                if (!BilibiliCacheSafety.IsValidCacheDirName(name) || AtomicFileOps.IsReparsePoint(dir))
                     continue;
 
                 var dbPath = Path.Combine(dir, AccountDbName);
-                if (!File.Exists(dbPath) || BilibiliCacheSafety.IsReparsePoint(dbPath))
+                if (!File.Exists(dbPath) || AtomicFileOps.IsReparsePoint(dbPath))
                     continue;
 
                 try
@@ -392,7 +393,7 @@ namespace TalosLauncher.Core.Services
                     var fi = new FileInfo(dbPath);
                     if (fi.Length is <= 0 or > BilibiliCacheSafety.MaxDbBytes)
                         continue;
-                    var hash = BilibiliCacheSafety.ComputeSha256(dbPath);
+                    var hash = AtomicFileOps.ComputeSha256(dbPath);
                     var fingerprint = $"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}:{hash}";
                     if (baseline != null &&
                         baseline.TryGetValue(name, out var prev) &&
@@ -413,35 +414,17 @@ namespace TalosLauncher.Core.Services
         private static Dictionary<string, string> CaptureEligibleFiles(string rootDir)
         {
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            Walk(rootDir, depth: 0);
-            return files;
-
-            void Walk(string currentDir, int depth)
+            foreach (var relative in AtomicFileOps.EnumerateSafeFiles(
+                rootDir,
+                maxDepth: 2,
+                BilibiliCacheSafety.ExcludedDirNames,
+                ShouldIncludeCacheFile))
             {
-                if (depth > 2 || BilibiliCacheSafety.IsReparsePoint(currentDir))
-                    return;
-
-                foreach (var file in Directory.EnumerateFiles(currentDir))
-                {
-                    if (BilibiliCacheSafety.IsReparsePoint(file)) continue;
-                    var relative = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
-                    long length;
-                    try { length = new FileInfo(file).Length; }
-                    catch (IOException) { continue; }
-                    if (!ShouldIncludeCacheFile(relative, length)) continue;
-                    try { files[relative] = BilibiliCacheSafety.ComputeSha256(file); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
-
-                if (depth == 2) return;
-                foreach (var child in Directory.EnumerateDirectories(currentDir))
-                {
-                    var childName = Path.GetFileName(child);
-                    if (BilibiliCacheSafety.ExcludedDirNames.Contains(childName) || BilibiliCacheSafety.IsReparsePoint(child))
-                        continue;
-                    Walk(child, depth + 1);
-                }
+                var full = Path.Combine(rootDir, relative.Replace('/', Path.DirectorySeparatorChar));
+                try { files[relative] = AtomicFileOps.ComputeSha256(full); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
+            return files;
         }
 
         private static BiliVaultMetadata TryReadVaultMetadata(string channelVaultDir)
@@ -450,8 +433,8 @@ namespace TalosLauncher.Core.Services
             {
                 var vaultPath = Path.Combine(channelVaultDir, VaultFileName);
                 if (!File.Exists(vaultPath) ||
-                    BilibiliCacheSafety.IsReparsePoint(channelVaultDir) ||
-                    BilibiliCacheSafety.IsReparsePoint(vaultPath))
+                    AtomicFileOps.IsReparsePoint(channelVaultDir) ||
+                    AtomicFileOps.IsReparsePoint(vaultPath))
                     return null;
                 var meta = JsonSerializer.Deserialize<BiliVaultMetadata>(File.ReadAllText(vaultPath, Encoding.UTF8), JsonOptions);
                 if (meta == null || meta.SchemaVersion != 1 || !BilibiliCacheSafety.IsValidCacheDirName(meta.CacheDirName) ||
