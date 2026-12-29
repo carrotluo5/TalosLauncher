@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using TalosLauncher.Core.Models;
 using XelLauncher.Helpers;
-using XelLauncher.Models;
 
 namespace TalosLauncher.Core.Services
 {

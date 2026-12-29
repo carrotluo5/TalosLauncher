@@ -41,7 +41,7 @@ WebView2 Runtime `158.x` `WebView2CompositionControl` falls back to opaque/black
 
 ### 1.4 Avoiding seams during hover
 - WebView2 Runtime 158 can show vertical brightness jumps at GPU tile boundaries when a hover change triggers backdrop sampling. Keep CSS `backdrop-filter` and Tailwind `backdrop-blur` off interactive surfaces. Keep the top pills translucent and the outer bezel in WPF.
-- `StageFrost` shares a blurred 192 × 120 texture at the standard stage size. `utils/frost.ts` crops the existing hero image or video to match the centered cover, downsamples it by six, and applies blur and desaturation. `FrostLayer` copies the matching region to the tools, notices and floating panels. Reuse that texture after panel motion or title bar layout changes. Keep the previous crop until new artwork is ready. Missing artwork falls back to the base fill.
+- `StageFrost` shares a blurred 192 × 120 texture at the standard stage size. `@launcher-kit/ui` (`frost`) crops the existing hero image or video to match the centered cover, downsamples it by six, and applies blur and desaturation. `FrostLayer` copies the matching region to the tools, notices and floating panels. Reuse that texture after panel motion or title bar layout changes. Keep the previous crop until new artwork is ready. Missing artwork falls back to the base fill.
 - Static artwork only needs sampling on media load, resize or visibility recovery. Video updates use `timeupdate` limited to eight samples per second. Hidden pages skip sampling. Low-resource mode disconnects the source and clears the crops.
 - Check the role panel at 125%, 150% and 200% scaling. Compare the padding above the metrics before and after hovering over the refresh and playtime buttons. The padding should remain unchanged. Hovering over the quick tools on a static cover should cause zero canvas draws.
 
@@ -90,7 +90,7 @@ installer/
 scripts/
   bootstrap-third-party.ps1            # Clones pinned Hi3Helper.Plugin.Hypergryph + applies/verifies patch
   build-deploy.ps1                     # Verifies patch -> builds UI -> TalosLauncher\TalosLauncher.exe -> xUnit
-  package-release.ps1                  # Creates the Inno installer, update ZIP and SHA-256 sidecar
+  package-release.ps1                  # Thin wrapper delegating to shared/launcher-kit/scripts/package-windows-release.ps1
 patches/
   Hi3Helper.Plugin.Core-root-export-delegates.patch  # Tracked SharedStatic.cs GC-rooting patch
 frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4 + Vite 6
@@ -99,7 +99,7 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
   src/
     App.tsx                            # Dual-island layout & immediate setOverlayMode dimmer sync
     bridge/client.ts & types.ts        # WebView2 RPC client, bounded waits and shared DTOs
-    bridge/preview.ts                  # Dynamically imported standalone browser fixtures
+    bridge/preview.ts                  # Dynamically imported standalone browser fixtures (+ preview/{previewAssets,previewState}.ts)
     store/useLauncherStore.ts          # Zustand store orchestrator & re-exports
     store/slices/                      # Account, game/tool, payload/migration, dashboard/sign slices, bridgeEvents & types
     store/settingsTabs.ts              # Settings tab reads, migration input and payload refresh
@@ -111,16 +111,14 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
       QuickToolRail.tsx                # Translucent right-side quick action island (+ ManageToolsModal trigger above divider)
       NoticePanel.tsx                  # Split notice carousel (sliding animation) + tab panel (no scrollbar)
       GameInfoHud.tsx                  # Top-left channel, version, shared folder and refresh controls
-      LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair / Stop pill, speed badge & account switcher
+      LaunchCommandBar.tsx             # Unified 2-in-1 Launch / Update / Repair / Stop pill (+ launchBar/ subcomponents)
       GameDataPanel.tsx                # Compact 36px weekly/total playtime pill and Skland role metrics
       AppUpdatePanel.tsx               # Stable release check and app update controls
       ToastStack.tsx                   # Stacked bottom notification toasts
       HeroBackdrop.tsx                 # Official key art / custom video stage background
-      StageFrost.tsx                   # Shared artwork source and per-panel crops backed by utils/frost.ts
       TalosPlanetIcon.tsx              # Vector Talos-II emblem
       modals/
-        ModalHost.tsx                  # Shared overlay and idle dialog loading
-        ModalShell.tsx                 # Independent Framer Motion backdrop and card fades
+        ModalHost.tsx                  # Shared overlay and idle dialog loading (uses StageFrost & ModalShell from @launcher-kit/ui)
         AddGameModal.tsx               # Compact 92px icon-only left dock + pointer DnD (add/reorder/remove)
         ManageToolsModal.tsx           # Per-channel right-rail tool dock + custom site/icon probe + pointer DnD
         GameSettingsModal.tsx          # Per-channel root path, account switch, custom args, video bg
@@ -129,34 +127,33 @@ frontend/                              # React 19 + TypeScript 5.7 + Tailwind v4
         GlobalSettingsModal.tsx        # Settings dialog shell & tab orchestration
         globalSettings/                # Tab components (General, Payloads, Migration, Appearance, Logs, About) & controls
         AccountManagerModal.tsx        # Saved multi-account switching per channel
-        SignHubModal.tsx               # Skland (QR/SMS/Password/Token) & SKPORT sign-in + logs
+        SignHubModal.tsx               # Skland (QR/SMS/Password/Token) & SKPORT sign-in + logs (+ signHub/ subcomponents)
         MigrationBannerModal.tsx       # One-time non-destructive import from XelLauncher
         PayloadOnboardingModal.tsx     # First-run selective server payload onboarding
         MissingPayloadModal.tsx        # Shared-root missing payload interception & retry
 src/
   TalosLauncher.Host/                  # WPF .NET 10 host (Target: net10.0-windows10.0.17763.0, x64)
     app.manifest                       # PerMonitorV2 DPI awareness & Windows 10 compatibility
-    Program.cs                         # Entry point, config dir isolation, CLI auto-sign & elevation flags
-    MainWindow.xaml(.cs)               # Transparent WPF glass shell + OuterGlassDimmer + ApplyIslandClip + SetOverlayMode
-    WebViewGhostWindowGuard.cs         # WinEvent hook making WebView2 158 alpha=0 Chrome_WidgetWin_1 click-through
-    TrayMenuWindow.xaml(.cs)           # Native dark WPF tray context flyout (DPI-aware & Alt-Tab hidden)
+    Program.cs                         # Entry point, config dir isolation, CLI flags & LauncherKit HostStartupGuard
+    MainWindow.xaml(.cs)               # Transparent WPF glass shell + OuterGlassDimmer + ApplyIslandClip + SetOverlayMode (uses LauncherKit WebViewGhostWindowGuard)
+    TrayMenuWindow.xaml(.cs)           # Native dark WPF tray context flyout (delegates Win32 positioning to LauncherKit TrayFlyoutHelper)
     AutoSignRunner.cs                  # Headless CLI sign runner
     Assets/talos.ico                   # App & tray icon
     Bridge/BridgeDispatcher.cs         # WebView2 bridge transport, event wiring & lifecycle (+ Handlers/AppWindowBridgeHandler.cs)
   TalosLauncher.Core/                  # C# business facade, RPC handlers & upstream adapter layer
-    Bridge/                            # RpcMessages, BridgeArgReader, BridgeExecutionContext, IBridgeMethodHandler, BridgeRpcProcessor
+    Bridge/                            # BridgeExecutionContext (uses LauncherKit.Core.Bridge directly)
       Handlers/                        # Games, ToolsMedia, Accounts, PayloadsSettings & SignDashboard handlers
-    Services/                          # AccountService, CoreBootstrap, DashboardService, GameCatalogService,
-                                       # GameLifecycleService, GameMediaService, GameStatusService,
-                                       # LauncherBootState, LauncherPaths, PayloadIntegrityService, PlaytimeService,
-                                       # ServerPayloadService, SettingsService, SignService, WebViewResourcePolicy,
-                                       # TalosUiPreferences, ToolCatalogService, WebsiteIconService,
-                                       # WebViewGhostWindowPolicy, XelMigrationService,
-                                       # AppUpdateMaintenance, AppUpdateManifest, AppUpdatePackage,
+    Services/                          # AccountService, BilibiliAccountVaultService, CoreBootstrap, DashboardService,
+                                       # GameCatalogService, GameLifecycleService (.Updates.cs/.Cache.cs partials),
+                                       # GameMediaService, GameStatusService, LauncherBootState, LauncherPaths,
+                                       # PayloadIntegrityService, PlaytimeService, ServerPayloadService,
+                                       # SettingsService, SignService, TalosUiPreferences, ToolCatalogService,
+                                       # WebsiteIconService, XelMigrationService,
+                                       # AppUpdateMaintenance, AppUpdateMirrors, AppUpdatePackage,
                                        # AppUpdateService, AppUpdateWorker
     Models/CoreDtos.cs                 # Serialized DTO contracts shared over RPC
     Shims/                             # AntdUiLocalizationShim, HypergryphPluginCompatShim, ImageSharpCompatShim (MIT SkiaSharp)
-    Upstream/                          # Synced Xel-Launcher Helpers (41), Models (5), Resources (41)
+    Upstream/                          # Synced Xel-Launcher Helpers (incl. unified SignProviderSpec/SignLogStore/SignTokenStorage/SignAutoSignHelper & LogHelper via RollingLogBuffer), Models, Resources
   TalosLauncher.Core.Tests/            # xUnit tests for startup, payloads, updates, bridge RPC and core services
     BridgeRpcTests.cs                  # Tests for BridgeArgReader, BridgeRpcProcessor, preference queue & Core handlers
     TestDataDirectory.cs               # Test assembly initializer for isolated data and log paths
@@ -178,7 +175,7 @@ third_party/
 - Dev override: `TALOS_DEV_URL` (e.g. `http://127.0.0.1:5173`)
 
 ### Verified RPC Methods (`frontend -> host`)
-- **App / Window / Dialog**: `app.getBootState`, `app.openExternal`, `window.startDrag`, `window.minimize`, `window.toggleMaximize`, `window.close`, `window.getState`, `window.setOverlayMode`, `window.relaunchAsAdmin`, `dialog.pickFolder`, `dialog.pickVideoFile`, `dialog.pickImageFile`
+- **App / Window / Dialog**: `app.getBootState`, `app.openExternal`, `window.startDrag`, `window.minimize`, `window.close`, `window.setOverlayMode`, `window.relaunchAsAdmin`, `dialog.pickFolder`, `dialog.pickVideoFile`, `dialog.pickImageFile`
 - **App updates**. `app.checkUpdate` checks GitHub Releases, `app.prepareUpdate` downloads and checks the package, and `app.installUpdate` starts installation of the prepared package.
 - **Games, Tools & Media**: `games.list`, `games.listChannels`, `games.select`, `games.add`, `games.remove`, `games.reorder`, `games.getStatus`, `games.refreshStatus`, `games.updateSettings`, `games.launch`, `games.stop`, `games.startUpdate`, `games.pauseUpdate`, `games.startPreload`, `games.startRepair`, `games.clearCache`, `tools.getState`, `tools.probeWebsite`, `tools.importIcon`, `tools.addBuiltIn`, `tools.addCustom`, `tools.remove`, `tools.reorder`, `tools.refreshCustomIcon`, `tools.reset`, `media.getCached`, `media.refresh`, `media.setCustomVideo`
 - **Accounts**: `accounts.getState`, `accounts.add`, `accounts.backup`, `accounts.switch`, `accounts.setDefault`, `accounts.setEnabled`, `accounts.rename`, `accounts.delete`, `accounts.reorder`
