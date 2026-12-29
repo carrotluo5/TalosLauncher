@@ -25,7 +25,7 @@ public sealed partial class SkylandService
         var definition = GameChannelCatalog.Get(iconName);
         if (definition == null || definition.Channel is not ("Official" or "Bilibili"))
             return new(new(), "App.Game.Dashboard.TimeOnly");
-        var tokens = SkylandTokenStorage.GetTokens(ConfigHelper.Load()).ToArray();
+        var tokens = SignTokenStorage.GetTokens(ConfigHelper.Load(), SignProviderSpec.Skyland).ToArray();
         if (tokens.Length == 0) return new(new(), "App.Game.Dashboard.LoginRequired");
         var account = DashboardTokenKey(tokens);
         var key = definition.IconName + ":" + account;

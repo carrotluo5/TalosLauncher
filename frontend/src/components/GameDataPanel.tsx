@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { PlaytimePill } from '@launcher-kit/ui';
+import { FrostLayer, PlaytimePill, useFrostRefresh } from '@launcher-kit/ui';
 import {
   Activity,
   BarChart3,
@@ -17,7 +17,6 @@ import {
   UserCheck,
   Zap,
 } from 'lucide-react';
-import { FrostLayer, useFrostRefresh } from './StageFrost';
 import { isWebView2 } from '../bridge/client';
 import type { DashboardMetricDto } from '../bridge/types';
 import { useLauncherStore } from '../store/useLauncherStore';

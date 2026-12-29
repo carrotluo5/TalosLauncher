@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { clampStageDragGhost, useVerticalDockDrag } from '@launcher-kit/ui';
+import { ModalShell, clampStageDragGhost, useVerticalDockDrag } from '@launcher-kit/ui';
 import { Check, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { isWebView2 } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
 import { getChannelShortTag } from '../../utils/format';
-import { ModalShell } from './ModalShell';
 
 interface DockDragItem {
   iconName: string;

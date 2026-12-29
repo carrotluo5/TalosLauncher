@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useFrostSource } from './StageFrost';
+import { useFrostSource } from '@launcher-kit/ui';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLauncherStore } from '../store/useLauncherStore';
 

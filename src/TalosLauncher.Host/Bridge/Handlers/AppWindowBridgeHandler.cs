@@ -3,13 +3,14 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using LauncherKit.Core.Bridge;
 using TalosLauncher.Core.Bridge;
 using TalosLauncher.Core.Services;
 using XelLauncher.Helpers;
 
 namespace TalosLauncher.Host.Bridge.Handlers
 {
-    public sealed class AppWindowBridgeHandler : IBridgeMethodHandler
+    public sealed class AppWindowBridgeHandler : IBridgeMethodHandler<BridgeExecutionContext>
     {
         private readonly MainWindow _window;
         private readonly AppUpdateService _appUpdates;

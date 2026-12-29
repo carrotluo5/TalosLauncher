@@ -4,10 +4,12 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using LauncherKit.Core.Bridge;
 using TalosLauncher.Core.Bridge;
 using TalosLauncher.Core.Bridge.Handlers;
 using TalosLauncher.Core.Models;
 using TalosLauncher.Core.Services;
+using XelLauncher.Helpers;
 using Xunit;
 
 namespace TalosLauncher.Core.Tests;
@@ -16,22 +18,22 @@ namespace TalosLauncher.Core.Tests;
 public sealed class BridgeRpcTests
 {
     private sealed class StubHandler(string prefix, Func<string, JsonElement?, BridgeExecutionContext, Task<object>> handle)
-        : IBridgeMethodHandler
+        : IBridgeMethodHandler<BridgeExecutionContext>
     {
         public bool CanHandle(string method) => method.StartsWith(prefix, StringComparison.Ordinal);
         public Task<object> HandleAsync(string method, JsonElement? args, BridgeExecutionContext ctx) =>
             handle(method, args, ctx);
     }
 
-    private static BridgeRpcProcessor CreateCoreProcessor(BridgeExecutionContext ctx) =>
-        new(ctx, new IBridgeMethodHandler[]
+    private static BridgeRpcProcessor<BridgeExecutionContext> CreateCoreProcessor(BridgeExecutionContext ctx) =>
+        new(ctx, new IBridgeMethodHandler<BridgeExecutionContext>[]
         {
             new GamesBridgeHandler(),
             new ToolsMediaBridgeHandler(),
             new AccountsBridgeHandler(),
             new PayloadsSettingsBridgeHandler(),
             new SignDashboardBridgeHandler()
-        });
+        }, ctx.JsonOptions, LogHelper.LogError);
 
     [Fact]
     public void ArgReader_ParsesValidValuesAndFiltersInvalidInputs()
@@ -74,7 +76,7 @@ public sealed class BridgeRpcTests
     [Fact]
     public async Task Processor_HandlesMalformedJsonMissingMethodAndUnknownMethod()
     {
-        var processor = new BridgeRpcProcessor(new BridgeExecutionContext(false), Array.Empty<IBridgeMethodHandler>());
+        var processor = new BridgeRpcProcessor<BridgeExecutionContext>(new BridgeExecutionContext(false), Array.Empty<IBridgeMethodHandler<BridgeExecutionContext>>(), BridgeExecutionContext.DefaultJsonOptions, LogHelper.LogError);
 
         Assert.Null(await processor.ProcessJsonAsync("{invalid json"));
         Assert.Null(await processor.ProcessJsonAsync("{\"id\":\"1\"}"));
@@ -95,7 +97,7 @@ public sealed class BridgeRpcTests
     public async Task Processor_MapsMissingServerPayloadExceptionWithCamelCaseErrorData()
     {
         var ctx = new BridgeExecutionContext(false);
-        var processor = new BridgeRpcProcessor(ctx, new[]
+        var processor = new BridgeRpcProcessor<BridgeExecutionContext>(ctx, new[]
         {
             new StubHandler("test.", (_, _, _) => throw new MissingServerPayloadException(
                 "BilibiliEndfield",
@@ -104,7 +106,7 @@ public sealed class BridgeRpcTests
                 "EndBilibili",
                 true,
                 "缺少切服资源"))
-        });
+        }, ctx.JsonOptions, LogHelper.LogError);
 
         var (response, method) = await processor.ProcessRequestAsync("{\"id\":\"req_7\",\"method\":\"test.missing\"}");
         Assert.Null(method);

@@ -1,8 +1,7 @@
 import { useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGrid, Trash2 } from 'lucide-react';
-import { SidebarBottomButton } from '@launcher-kit/ui';
-import { FrostLayer } from './StageFrost';
+import { FrostLayer, SidebarBottomButton } from '@launcher-kit/ui';
 import { isWebView2, rpc } from '../bridge/client';
 import { useLauncherStore } from '../store/useLauncherStore';
 import { getChannelShortTag } from '../utils/format';

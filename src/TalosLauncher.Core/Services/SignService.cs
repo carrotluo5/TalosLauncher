@@ -15,8 +15,6 @@ namespace TalosLauncher.Core.Services
     public static class SignService
     {
         private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string SkylandStartupValueName = "TalosLauncherSkylandAutoSign";
-        private const string SkportStartupValueName = "TalosLauncherSkportAutoSign";
         private const int QrStatusWaitScan = 100;
         private const int QrStatusWaitConfirm = 101;
         private const int QrStatusExpired = 102;
@@ -24,37 +22,8 @@ namespace TalosLauncher.Core.Services
         public static event Action<SignProgressEvent> SignProgress;
         public static event Action<string> SkylandTokensChanged;
 
-        public static SignProviderStateDto GetSkylandState()
-        {
-            var cfg = ConfigHelper.Load();
-            var tokens = SkylandTokenStorage.GetTokens(cfg);
-            return new SignProviderStateDto
-            {
-                Provider = "skyland",
-                TokenCount = tokens.Count,
-                MaskedTokens = tokens.Select(MaskToken).ToList(),
-                SignEnabled = cfg.SkylandSignEnabled,
-                StartupSignEnabled = cfg.SkylandStartupSignEnabled,
-                LastAutoSignDate = cfg.SkylandLastAutoSignDate ?? "",
-                Logs = SkylandLogStore.LoadRecent().TakeLast(200).ToList()
-            };
-        }
-
-        public static SignProviderStateDto GetSkportState()
-        {
-            var cfg = ConfigHelper.Load();
-            var tokens = SkportTokenStorage.GetTokens(cfg);
-            return new SignProviderStateDto
-            {
-                Provider = "skport",
-                TokenCount = tokens.Count,
-                MaskedTokens = tokens.Select(MaskToken).ToList(),
-                SignEnabled = cfg.SkportSignEnabled,
-                StartupSignEnabled = cfg.SkportStartupSignEnabled,
-                LastAutoSignDate = cfg.SkportLastAutoSignDate ?? "",
-                Logs = SkportLogStore.LoadRecent().TakeLast(200).ToList()
-            };
-        }
+        public static SignProviderStateDto GetSkylandState() => GetState(SignProviderSpec.Skyland);
+        public static SignProviderStateDto GetSkportState() => GetState(SignProviderSpec.Skport);
 
         public static async Task<SkylandQrLoginDto> CreateSkylandQrAsync(CancellationToken ct = default)
         {
@@ -77,7 +46,7 @@ namespace TalosLauncher.Core.Services
             {
                 var token = await svc.LoginByScanCodeAsync(status.ScanCode, ct).ConfigureAwait(false);
                 var state = AppendSkylandTokens(token);
-                SkylandLogStore.Append("森空岛扫码登录成功，已添加凭据。");
+                SignProviderSpec.Skyland.LogStore.Append("森空岛扫码登录成功，已添加凭据。");
                 return new SkylandQrPollDto
                 {
                     Status = status.Status,
@@ -114,7 +83,7 @@ namespace TalosLauncher.Core.Services
         public static async Task SendSkylandPhoneCodeAsync(string phone, CancellationToken ct = default)
         {
             await new SkylandService().SendPhoneCodeAsync(phone, ct).ConfigureAwait(false);
-            SkylandLogStore.Append("已发送森空岛短信验证码。");
+            SignProviderSpec.Skyland.LogStore.Append("已发送森空岛短信验证码。");
         }
 
         public static async Task<SignProviderStateDto> LoginSkylandByPhoneCodeAsync(
@@ -124,7 +93,7 @@ namespace TalosLauncher.Core.Services
         {
             var token = await new SkylandService().LoginByPhoneCodeAsync(phone, code, ct).ConfigureAwait(false);
             var state = AppendSkylandTokens(token);
-            SkylandLogStore.Append("森空岛验证码登录成功，已添加凭据。");
+            SignProviderSpec.Skyland.LogStore.Append("森空岛验证码登录成功，已添加凭据。");
             return state;
         }
 
@@ -135,116 +104,27 @@ namespace TalosLauncher.Core.Services
         {
             var token = await new SkylandService().LoginByPasswordAsync(phone, password, ct).ConfigureAwait(false);
             var state = AppendSkylandTokens(token);
-            SkylandLogStore.Append("森空岛密码登录成功，已添加凭据。");
+            SignProviderSpec.Skyland.LogStore.Append("森空岛密码登录成功，已添加凭据。");
             return state;
         }
 
-        public static SignProviderStateDto AppendSkylandTokens(string rawText)
-        {
-            var incoming = SkylandService.SplitTokens(rawText);
-            if (incoming.Count == 0)
-                throw new ArgumentException("未检测到有效的 Token。", nameof(rawText));
+        public static SignProviderStateDto AppendSkylandTokens(string rawText) =>
+            AppendTokens(SignProviderSpec.Skyland, rawText);
 
-            ConfigHelper.Update(cfg =>
-            {
-                var existing = SkylandTokenStorage.GetTokens(cfg);
-                var merged = existing.Concat(incoming).Distinct().ToList();
-                SkylandTokenStorage.SetTokens(cfg, merged);
-            });
+        public static SignProviderStateDto RemoveSkylandToken(int index) =>
+            RemoveToken(SignProviderSpec.Skyland, index);
 
-            SkylandTokensChanged?.Invoke("skyland");
-            return GetSkylandState();
-        }
+        public static SignProviderStateDto ClearSkylandTokens() =>
+            ClearTokens(SignProviderSpec.Skyland);
 
-        public static SignProviderStateDto RemoveSkylandToken(int index)
-        {
-            ConfigHelper.Update(cfg =>
-            {
-                var tokens = SkylandTokenStorage.GetTokens(cfg);
-                if (index >= 0 && index < tokens.Count)
-                {
-                    tokens.RemoveAt(index);
-                    SkylandTokenStorage.SetTokens(cfg, tokens);
-                }
-            });
+        public static SignProviderStateDto UpdateSkylandSettings(bool? signEnabled, bool? startupSignEnabled) =>
+            UpdateSettings(SignProviderSpec.Skyland, signEnabled, startupSignEnabled);
 
-            SkylandTokensChanged?.Invoke("skyland");
-            return GetSkylandState();
-        }
+        public static Task<SignRunResultDto> SignSkylandNowAsync(CancellationToken ct = default) =>
+            SignNowAsync(SignProviderSpec.Skyland, ct);
 
-        public static SignProviderStateDto ClearSkylandTokens()
-        {
-            ConfigHelper.Update(cfg => SkylandTokenStorage.SetTokens(cfg, Array.Empty<string>()));
-            SkylandTokensChanged?.Invoke("skyland");
-            return GetSkylandState();
-        }
-
-        public static SignProviderStateDto UpdateSkylandSettings(bool? signEnabled, bool? startupSignEnabled)
-        {
-            bool? applyStartup = null;
-            ConfigHelper.Update(cfg =>
-            {
-                if (signEnabled.HasValue) cfg.SkylandSignEnabled = signEnabled.Value;
-                if (startupSignEnabled.HasValue)
-                {
-                    cfg.SkylandStartupSignEnabled = startupSignEnabled.Value;
-                    applyStartup = startupSignEnabled.Value;
-                }
-            });
-
-            if (applyStartup.HasValue)
-                ApplyStartupRegistration(SkylandStartupValueName, "--skyland-auto-sign", applyStartup.Value);
-
-            return GetSkylandState();
-        }
-
-        public static async Task<SignRunResultDto> SignSkylandNowAsync(CancellationToken ct = default)
-        {
-            var cfg = ConfigHelper.Load();
-            var tokens = SkylandTokenStorage.GetTokens(cfg);
-            if (tokens.Count == 0)
-                throw new InvalidOperationException(Localizer.GetRequiredString("App.Skyland.Error.TokenRequiredEnv"));
-
-            var progress = new Progress<string>(msg =>
-            {
-                var line = SkylandLogStore.Append(msg);
-                SignProgress?.Invoke(new SignProgressEvent
-                {
-                    Provider = "skyland",
-                    Message = line
-                });
-            });
-
-            var batch = await new SkylandService().SignDetailedAsync(tokens, progress, ct).ConfigureAwait(false);
-            if (batch.Success)
-            {
-                var today = DateTime.Now.ToString("yyyy-MM-dd");
-                ConfigHelper.Update(c => c.SkylandLastAutoSignDate = today);
-            }
-
-            SignProgress?.Invoke(new SignProgressEvent
-            {
-                Provider = "skyland",
-                Message = batch.Success ? "森空岛全部签到完成" : "森空岛签到结束（含部分失败）",
-                Done = true,
-                Success = batch.Success
-            });
-
-            return new SignRunResultDto
-            {
-                Success = batch.Success,
-                Succeeded = batch.Succeeded,
-                Failed = batch.Failed,
-                Messages = batch.Messages,
-                State = GetSkylandState()
-            };
-        }
-
-        public static SignProviderStateDto ClearSkylandLogs()
-        {
-            SkylandLogStore.Clear();
-            return GetSkylandState();
-        }
+        public static SignProviderStateDto ClearSkylandLogs() =>
+            ClearLogs(SignProviderSpec.Skyland);
 
         public static async Task<SignProviderStateDto> LoginSkportByPasswordAsync(
             string account,
@@ -253,149 +133,50 @@ namespace TalosLauncher.Core.Services
         {
             var token = await new SkportService().LoginByPasswordAsync(account, password, ct).ConfigureAwait(false);
             var state = AppendSkportTokens(token);
-            SkportLogStore.Append("SKPORT 账号登录成功，已添加凭据。");
+            SignProviderSpec.Skport.LogStore.Append("SKPORT 账号登录成功，已添加凭据。");
             return state;
         }
 
-        public static SignProviderStateDto AppendSkportTokens(string rawText)
-        {
-            var incoming = SkportService.SplitTokens(rawText);
-            if (incoming.Count == 0)
-                throw new ArgumentException("未检测到有效的 Token。", nameof(rawText));
+        public static SignProviderStateDto AppendSkportTokens(string rawText) =>
+            AppendTokens(SignProviderSpec.Skport, rawText);
 
-            ConfigHelper.Update(cfg =>
-            {
-                var existing = SkportTokenStorage.GetTokens(cfg);
-                var merged = existing.Concat(incoming).Distinct().ToList();
-                SkportTokenStorage.SetTokens(cfg, merged);
-            });
+        public static SignProviderStateDto RemoveSkportToken(int index) =>
+            RemoveToken(SignProviderSpec.Skport, index);
 
-            return GetSkportState();
-        }
+        public static SignProviderStateDto ClearSkportTokens() =>
+            ClearTokens(SignProviderSpec.Skport);
 
-        public static SignProviderStateDto RemoveSkportToken(int index)
-        {
-            ConfigHelper.Update(cfg =>
-            {
-                var tokens = SkportTokenStorage.GetTokens(cfg);
-                if (index >= 0 && index < tokens.Count)
-                {
-                    tokens.RemoveAt(index);
-                    SkportTokenStorage.SetTokens(cfg, tokens);
-                }
-            });
+        public static SignProviderStateDto UpdateSkportSettings(bool? signEnabled, bool? startupSignEnabled) =>
+            UpdateSettings(SignProviderSpec.Skport, signEnabled, startupSignEnabled);
 
-            return GetSkportState();
-        }
+        public static Task<SignRunResultDto> SignSkportNowAsync(CancellationToken ct = default) =>
+            SignNowAsync(SignProviderSpec.Skport, ct);
 
-        public static SignProviderStateDto ClearSkportTokens()
-        {
-            ConfigHelper.Update(cfg => SkportTokenStorage.SetTokens(cfg, Array.Empty<string>()));
-            return GetSkportState();
-        }
-
-        public static SignProviderStateDto UpdateSkportSettings(bool? signEnabled, bool? startupSignEnabled)
-        {
-            bool? applyStartup = null;
-            ConfigHelper.Update(cfg =>
-            {
-                if (signEnabled.HasValue) cfg.SkportSignEnabled = signEnabled.Value;
-                if (startupSignEnabled.HasValue)
-                {
-                    cfg.SkportStartupSignEnabled = startupSignEnabled.Value;
-                    applyStartup = startupSignEnabled.Value;
-                }
-            });
-
-            if (applyStartup.HasValue)
-                ApplyStartupRegistration(SkportStartupValueName, "--skport-auto-sign", applyStartup.Value);
-
-            return GetSkportState();
-        }
-
-        public static async Task<SignRunResultDto> SignSkportNowAsync(CancellationToken ct = default)
-        {
-            var cfg = ConfigHelper.Load();
-            var tokens = SkportTokenStorage.GetTokens(cfg);
-            if (tokens.Count == 0)
-                throw new InvalidOperationException(Localizer.GetRequiredString("App.Skport.Error.TokenRequiredEnv"));
-
-            var progress = new Progress<string>(msg =>
-            {
-                var line = SkportLogStore.Append(msg);
-                SignProgress?.Invoke(new SignProgressEvent
-                {
-                    Provider = "skport",
-                    Message = line
-                });
-            });
-
-            var batch = await new SkportService().SignDetailedAsync(tokens, progress, ct).ConfigureAwait(false);
-            if (batch.Success)
-            {
-                var today = DateTime.Now.ToString("yyyy-MM-dd");
-                ConfigHelper.Update(c => c.SkportLastAutoSignDate = today);
-            }
-
-            SignProgress?.Invoke(new SignProgressEvent
-            {
-                Provider = "skport",
-                Message = batch.Success ? "SKPORT 全部签到完成" : "SKPORT 签到结束（含部分失败）",
-                Done = true,
-                Success = batch.Success
-            });
-
-            return new SignRunResultDto
-            {
-                Success = batch.Success,
-                Succeeded = batch.Succeeded,
-                Failed = batch.Failed,
-                Messages = batch.Messages,
-                State = GetSkportState()
-            };
-        }
-
-        public static SignProviderStateDto ClearSkportLogs()
-        {
-            SkportLogStore.Clear();
-            return GetSkportState();
-        }
+        public static SignProviderStateDto ClearSkportLogs() =>
+            ClearLogs(SignProviderSpec.Skport);
 
         public static async Task<List<(bool Success, string Message)>> RunStartupDueAutoSignsAsync(
             CancellationToken ct = default)
         {
             var notifications = new List<(bool Success, string Message)>();
-
-            try
+            foreach (var spec in SignProviderSpec.All)
             {
-                var r1 = await SkylandAutoSignHelper.RunIfDueAsync(
-                    cfg => cfg.SkylandSignEnabled,
-                    new Progress<string>(msg =>
-                        SignProgress?.Invoke(new SignProgressEvent { Provider = "skyland", Message = msg })),
-                    ct).ConfigureAwait(false);
-                if (r1.Notify)
-                    notifications.Add((r1.Success, $"{r1.Title}: {r1.Message}"));
+                try
+                {
+                    var result = await SignAutoSignHelper.RunIfDueAsync(
+                        spec,
+                        spec.GetSignEnabled,
+                        new Progress<string>(msg =>
+                            SignProgress?.Invoke(new SignProgressEvent { Provider = spec.Id, Message = msg })),
+                        ct).ConfigureAwait(false);
+                    if (result.Notify)
+                        notifications.Add((result.Success, $"{result.Title}: {result.Message}"));
+                }
+                catch (Exception ex)
+                {
+                    LogHelper.LogError(ex, spec.AutoSignLogContext);
+                }
             }
-            catch (Exception ex)
-            {
-                LogHelper.LogError(ex, "StartupSkylandAutoSign");
-            }
-
-            try
-            {
-                var r2 = await SkportAutoSignHelper.RunIfDueAsync(
-                    cfg => cfg.SkportSignEnabled,
-                    new Progress<string>(msg =>
-                        SignProgress?.Invoke(new SignProgressEvent { Provider = "skport", Message = msg })),
-                    ct).ConfigureAwait(false);
-                if (r2.Notify)
-                    notifications.Add((r2.Success, $"{r2.Title}: {r2.Message}"));
-            }
-            catch (Exception ex)
-            {
-                LogHelper.LogError(ex, "StartupSkportAutoSign");
-            }
-
             return notifications;
         }
 
@@ -406,6 +187,135 @@ namespace TalosLauncher.Core.Services
             if (trimmed.Length <= 10)
                 return trimmed[..Math.Min(2, trimmed.Length)] + "***";
             return $"{trimmed[..6]}...{trimmed[^4..]}";
+        }
+
+        private static SignProviderStateDto GetState(SignProviderSpec spec)
+        {
+            var cfg = ConfigHelper.Load();
+            var tokens = SignTokenStorage.GetTokens(cfg, spec);
+            return new SignProviderStateDto
+            {
+                Provider = spec.Id,
+                TokenCount = tokens.Count,
+                MaskedTokens = tokens.Select(MaskToken).ToList(),
+                SignEnabled = spec.GetSignEnabled(cfg),
+                StartupSignEnabled = spec.GetStartupSignEnabled(cfg),
+                LastAutoSignDate = spec.GetLastAutoSignDate(cfg) ?? "",
+                Logs = spec.LogStore.LoadRecent().TakeLast(200).ToList()
+            };
+        }
+
+        private static SignProviderStateDto AppendTokens(SignProviderSpec spec, string rawText)
+        {
+            var incoming = spec.SplitTokens(rawText);
+            if (incoming.Count == 0)
+                throw new ArgumentException("未检测到有效的 Token。", nameof(rawText));
+
+            ConfigHelper.Update(cfg =>
+            {
+                var existing = SignTokenStorage.GetTokens(cfg, spec);
+                var merged = existing.Concat(incoming).Distinct().ToList();
+                SignTokenStorage.SetTokens(cfg, spec, merged);
+            });
+
+            NotifyTokensChanged(spec);
+            return GetState(spec);
+        }
+
+        private static SignProviderStateDto RemoveToken(SignProviderSpec spec, int index)
+        {
+            ConfigHelper.Update(cfg =>
+            {
+                var tokens = SignTokenStorage.GetTokens(cfg, spec);
+                if (index >= 0 && index < tokens.Count)
+                {
+                    tokens.RemoveAt(index);
+                    SignTokenStorage.SetTokens(cfg, spec, tokens);
+                }
+            });
+
+            NotifyTokensChanged(spec);
+            return GetState(spec);
+        }
+
+        private static SignProviderStateDto ClearTokens(SignProviderSpec spec)
+        {
+            ConfigHelper.Update(cfg => SignTokenStorage.SetTokens(cfg, spec, Array.Empty<string>()));
+            NotifyTokensChanged(spec);
+            return GetState(spec);
+        }
+
+        private static SignProviderStateDto UpdateSettings(SignProviderSpec spec, bool? signEnabled, bool? startupSignEnabled)
+        {
+            bool? applyStartup = null;
+            ConfigHelper.Update(cfg =>
+            {
+                if (signEnabled.HasValue) spec.SetSignEnabled(cfg, signEnabled.Value);
+                if (startupSignEnabled.HasValue)
+                {
+                    spec.SetStartupSignEnabled(cfg, startupSignEnabled.Value);
+                    applyStartup = startupSignEnabled.Value;
+                }
+            });
+
+            if (applyStartup.HasValue)
+                ApplyStartupRegistration(spec.StartupRegistryValueName, spec.StartupCliFlag, applyStartup.Value);
+
+            return GetState(spec);
+        }
+
+        private static async Task<SignRunResultDto> SignNowAsync(SignProviderSpec spec, CancellationToken ct)
+        {
+            var cfg = ConfigHelper.Load();
+            var tokens = SignTokenStorage.GetTokens(cfg, spec);
+            if (tokens.Count == 0)
+                throw new InvalidOperationException(Localizer.GetRequiredString(spec.TokenRequiredResourceKey));
+
+            var progress = new Progress<string>(msg =>
+            {
+                var line = spec.LogStore.Append(msg);
+                SignProgress?.Invoke(new SignProgressEvent
+                {
+                    Provider = spec.Id,
+                    Message = line
+                });
+            });
+
+            var batch = await spec.SignDetailedAsync(tokens, progress, ct).ConfigureAwait(false);
+            if (batch.Success)
+            {
+                var today = DateTime.Now.ToString("yyyy-MM-dd");
+                ConfigHelper.Update(c => spec.SetLastAutoSignDate(c, today));
+            }
+
+            SignProgress?.Invoke(new SignProgressEvent
+            {
+                Provider = spec.Id,
+                Message = batch.Success ? spec.SignCompleteSuccessText : spec.SignCompletePartialText,
+                Done = true,
+                Success = batch.Success
+            });
+
+            return new SignRunResultDto
+            {
+                Success = batch.Success,
+                Succeeded = batch.Succeeded,
+                Failed = batch.Failed,
+                Messages = batch.Messages,
+                State = GetState(spec)
+            };
+        }
+
+        private static SignProviderStateDto ClearLogs(SignProviderSpec spec)
+        {
+            spec.LogStore.Clear();
+            return GetState(spec);
+        }
+
+        private static void NotifyTokensChanged(SignProviderSpec spec)
+        {
+            if (ReferenceEquals(spec, SignProviderSpec.Skyland))
+                SkylandTokensChanged?.Invoke("skyland");
         }
 
         private static void ApplyStartupRegistration(string valueName, string cliFlag, bool enabled)

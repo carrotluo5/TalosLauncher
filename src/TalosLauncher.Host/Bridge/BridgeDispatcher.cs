@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using LauncherKit.Core.Bridge;
 using Microsoft.Web.WebView2.Core;
 using TalosLauncher.Core.Bridge;
 using TalosLauncher.Core.Bridge.Handlers;
@@ -18,7 +19,7 @@ namespace TalosLauncher.Host.Bridge
         private readonly MainWindow _window;
         private readonly AppUpdateService _appUpdates;
         private readonly BridgeExecutionContext _context;
-        private readonly BridgeRpcProcessor _processor;
+        private readonly BridgeRpcProcessor<BridgeExecutionContext> _processor;
         private int _startupMaintenanceStarted;
         private CoreWebView2 _webView;
         private volatile bool _disposed;
@@ -40,7 +41,7 @@ namespace TalosLauncher.Host.Bridge
                     _window.SetLowResourceMode(updated.LowResourceMode);
                 }).Task);
 
-            _processor = new BridgeRpcProcessor(_context, new IBridgeMethodHandler[]
+            _processor = new BridgeRpcProcessor<BridgeExecutionContext>(_context, new IBridgeMethodHandler<BridgeExecutionContext>[]
             {
                 new AppWindowBridgeHandler(_window, _appUpdates, PushEvent),
                 new GamesBridgeHandler(),
@@ -48,7 +49,7 @@ namespace TalosLauncher.Host.Bridge
                 new AccountsBridgeHandler(),
                 new PayloadsSettingsBridgeHandler(),
                 new SignDashboardBridgeHandler()
-            });
+            }, _context.JsonOptions, LogHelper.LogError);
 
             GameStatusService.StatusChanged += OnGameStatusChanged;
             GameMediaService.MediaUpdated += OnMediaUpdated;

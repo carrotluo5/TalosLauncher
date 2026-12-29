@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { UpdateAvailablePill } from '@launcher-kit/ui';
+import { UpdateAvailablePill, useFrostRefresh } from '@launcher-kit/ui';
 import {
   ArrowDownToLine,
   Database,
@@ -12,7 +12,6 @@ import { rpc } from '../bridge/client';
 import { useLauncherStore } from '../store/useLauncherStore';
 import { isWorking, useDownloadTasks } from '../store/downloadTasks';
 import { GameDataPanel } from './GameDataPanel';
-import { useFrostRefresh } from './StageFrost';
 import { GameInfoHud } from './GameInfoHud';
 
 const normalizeRootPath = (path: string) =>

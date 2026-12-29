@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Hi3Helper.Hypergryph.Core.Management;
 using Hi3Helper.Plugin.Core.Management;
+using LauncherKit.Core.WebView;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
@@ -179,15 +180,24 @@ namespace TalosLauncher.Core.Tests
 
             var cfg = new AppConfig();
             var split = SkylandService.SplitTokens("token_alpha_12345,token_beta_67890\ntoken_gamma_11111;token_beta_67890");
-            SkylandTokenStorage.SetTokens(cfg, split);
+            SignTokenStorage.SetTokens(cfg, SignProviderSpec.Skyland, split);
 
-            var decrypted = SkylandTokenStorage.GetTokens(cfg);
+            var decrypted = SignTokenStorage.GetTokens(cfg, SignProviderSpec.Skyland);
             Assert.Equal(3, decrypted.Count);
             Assert.Contains("token_alpha_12345", decrypted);
             Assert.Contains("token_beta_67890", decrypted);
             Assert.Contains("token_gamma_11111", decrypted);
             Assert.False(string.IsNullOrWhiteSpace(cfg.SkylandTokensEncrypted));
             Assert.Empty(cfg.SkylandTokens);
+
+            var skportSplit = SkportService.SplitTokens("sp_alpha_12345,sp_beta_67890;sp_alpha_12345");
+            SignTokenStorage.SetTokens(cfg, SignProviderSpec.Skport, skportSplit);
+            var skportDecrypted = SignTokenStorage.GetTokens(cfg, SignProviderSpec.Skport);
+            Assert.Equal(2, skportDecrypted.Count);
+            Assert.Contains("sp_alpha_12345", skportDecrypted);
+            Assert.Contains("sp_beta_67890", skportDecrypted);
+            Assert.False(string.IsNullOrWhiteSpace(cfg.SkportTokensEncrypted));
+            Assert.Empty(cfg.SkportTokens);
         }
 
         [Fact]

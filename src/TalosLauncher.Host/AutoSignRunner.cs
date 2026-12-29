@@ -10,42 +10,29 @@ namespace TalosLauncher.Host
 {
     internal static class AutoSignRunner
     {
-        internal static void RunSkyland()
-        {
-            RunInternal(async () =>
-            {
-                var result = await SkylandAutoSignHelper.RunIfDueAsync(cfg => cfg.SkylandStartupSignEnabled);
-                if (!result.Notify)
-                {
-                    result = new SkylandAutoSignResult
-                    {
-                        Notify = true,
-                        Success = true,
-                        Title = Localizer.GetRequiredString("App.Skyland.Auto.Title"),
-                        Message = Localizer.GetRequiredString("App.Skyland.Auto.AlreadyDone")
-                    };
-                }
-                return (result.Success, result.Title, result.Message);
-            }, "SkylandAutoSignCommand", Localizer.GetRequiredString("App.Skyland.Auto.FailedTitle"));
-        }
+        internal static void RunSkyland() =>
+            RunProvider(SignProviderSpec.Skyland, "SkylandAutoSignCommand", Localizer.GetRequiredString("App.Skyland.Auto.FailedTitle"));
 
-        internal static void RunSkport()
+        internal static void RunSkport() =>
+            RunProvider(SignProviderSpec.Skport, "SkportAutoSignCommand", Localizer.GetRequiredString("App.Skport.Auto.FailedTitle"));
+
+        private static void RunProvider(SignProviderSpec spec, string logContext, string failedTitle)
         {
             RunInternal(async () =>
             {
-                var result = await SkportAutoSignHelper.RunIfDueAsync(cfg => cfg.SkportStartupSignEnabled);
+                var result = await SignAutoSignHelper.RunIfDueAsync(spec, spec.GetStartupSignEnabled);
                 if (!result.Notify)
                 {
-                    result = new SkportAutoSignResult
+                    result = new SignAutoSignResult
                     {
                         Notify = true,
                         Success = true,
-                        Title = Localizer.GetRequiredString("App.Skport.Auto.Title"),
-                        Message = Localizer.GetRequiredString("App.Skport.Auto.AlreadyDone")
+                        Title = Localizer.GetRequiredString($"{spec.AutoSignResourcePrefix}Title"),
+                        Message = Localizer.GetRequiredString($"{spec.AutoSignResourcePrefix}AlreadyDone")
                     };
                 }
                 return (result.Success, result.Title, result.Message);
-            }, "SkportAutoSignCommand", Localizer.GetRequiredString("App.Skport.Auto.FailedTitle"));
+            }, logContext, failedTitle);
         }
 
         private static void RunInternal(

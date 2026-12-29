@@ -66,8 +66,7 @@ namespace XelLauncher.Helpers
                 if (!allowLinkedClientStateChange)
                     PreserveLinkedClientSafetyState(cfg);
                 PreserveSharedRootState(cfg);
-                SkylandTokenStorage.NormalizeBeforeSave(cfg);
-                SkportTokenStorage.NormalizeBeforeSave(cfg);
+                SignTokenStorage.NormalizeAllBeforeSave(cfg);
                 WriteConfigAtomic(cfg);
             }
         }
@@ -86,8 +85,7 @@ namespace XelLauncher.Helpers
                 update(config);
                 if (!allowLinkedClientStateChange)
                     PreserveLinkedClientSafetyState(config);
-                SkylandTokenStorage.NormalizeBeforeSave(config);
-                SkportTokenStorage.NormalizeBeforeSave(config);
+                SignTokenStorage.NormalizeAllBeforeSave(config);
                 WriteConfigAtomic(config);
                 return config;
             }
@@ -114,8 +112,7 @@ namespace XelLauncher.Helpers
                     if (TryReadConfigFile(ConfigFile, out var previousConfig))
                     {
                         InitializeConfig(previousConfig);
-                        SkylandTokenStorage.NormalizeBeforeSave(previousConfig);
-                        SkportTokenStorage.NormalizeBeforeSave(previousConfig);
+                        SignTokenStorage.NormalizeAllBeforeSave(previousConfig);
                         WriteBytesDurable(
                             backupTempFile,
                             new UTF8Encoding(
@@ -264,8 +261,7 @@ namespace XelLauncher.Helpers
                         InitializeConfig(current);
                         return current;
                     }
-                    SkylandTokenStorage.NormalizeBeforeSave(config);
-                    SkportTokenStorage.NormalizeBeforeSave(config);
+                    SignTokenStorage.NormalizeAllBeforeSave(config);
                     WriteConfigAtomic(config);
                     return config;
                 }

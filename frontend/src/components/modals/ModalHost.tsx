@@ -1,8 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { bindModalEscape } from '@launcher-kit/ui';
+import { ModalBackdrop, ModalShell, bindModalEscape } from '@launcher-kit/ui';
 import { AnimatePresence, useIsPresent } from 'framer-motion';
 import { useLauncherStore, type ModalKind } from '../../store/useLauncherStore';
-import { ModalBackdrop, ModalShell } from './ModalShell';
 import { MigrationBannerModal } from './MigrationBannerModal';
 import { MissingPayloadModal } from './MissingPayloadModal';
 import { PayloadOnboardingModal } from './PayloadOnboardingModal';

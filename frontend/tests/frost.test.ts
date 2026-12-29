@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { centerCrop, createFrost } from '../src/utils/frost';
+import { centerCrop, createFrost } from '@launcher-kit/ui';
 
 test('frost texture uses the same centered cover crop for landscape and portrait media', () => {
   for (const [w, h] of [[1920, 1080], [1080, 1920], [1152, 716], [468, 265]]) {

@@ -1,32 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  BarChart3,
   CheckCircle2,
-  ChevronDown,
   CloudDownload,
-  Database,
   Download,
   FolderOpen,
   Loader2,
-  Menu,
   Pause,
   Play,
   RefreshCw,
-  Settings2,
   ShieldCheck,
   Square,
-  Trash2,
-  Users,
 } from 'lucide-react';
-import { FrostLayer } from './StageFrost';
-import { rpc } from '../bridge/client';
 import {
   canLaunchWithAccount,
   resolveEffectiveAccountId,
   useLauncherStore,
 } from '../store/useLauncherStore';
-import { formatBytes, formatSpeed } from '../utils/format';
+import { AccountSwitcherControl } from './launchBar/AccountSwitcherControl';
+import { DownloadTelemetryCard } from './launchBar/DownloadTelemetryCard';
+import { LaunchActionMenu } from './launchBar/LaunchActionMenu';
 
 export function LaunchCommandBar() {
   const games = useLauncherStore((s) => s.games);
@@ -215,129 +208,29 @@ export function LaunchCommandBar() {
     <div className="relative z-20 flex flex-col items-end gap-2.5">
       {/* Live download / repair telemetry card */}
       {(isDownloading || isPausing || isRepairing) && status && (
-        <div className="relative w-[340px] rounded-[14px] hg-popover p-3.5">
-          <FrostLayer />
-          <div className="flex items-center justify-between text-xs">
-            <span className="truncate font-medium text-zinc-100">
-              {status.operationStage || (isRepairing ? '校验游戏中...' : isPausing ? '正在暂停下载...' : '下载中...')}
-            </span>
-            <span
-              className="ml-2 shrink-0 font-mono-tech font-semibold"
-              style={{ color: 'var(--accent)' }}
-            >
-              {status.progressPercent.toFixed(1)}%
-            </span>
-          </div>
-
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/12">
-            <div
-              className="h-full transition-all duration-200"
-              style={{
-                width: `${Math.min(100, Math.max(2, status.progressPercent))}%`,
-                backgroundColor: 'var(--accent)',
-              }}
-            />
-          </div>
-
-          <div className="mt-2 flex items-center justify-between font-mono-tech text-[11px] text-zinc-300">
-            <span>
-              {status.totalBytes > 0
-                ? `${formatBytes(status.downloadedBytes)} / ${formatBytes(status.totalBytes)}`
-                : '计算资源中...'}
-            </span>
-            {isDownloading && status.speedBytesPerSec > 0 && (
-              <span className="text-white">
-                {formatSpeed(status.speedBytesPerSec)}
-              </span>
-            )}
-          </div>
-
-          {samples.length > 1 && <SpeedSparkline samples={samples} />}
-        </div>
+        <DownloadTelemetryCard
+          status={status}
+          isDownloading={isDownloading}
+          isPausing={isPausing}
+          isRepairing={isRepairing}
+          samples={samples}
+        />
       )}
 
       {/* Command bar row */}
       <div className="flex items-center gap-2.5">
         {showAccountControls && (
-          <div className="relative flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openModal('accounts')}
-              title="管理账号快照"
-              className="hg-glass-btn flex h-11 w-11 items-center justify-center rounded-full text-zinc-100 shadow-lg"
-            >
-              <Users className="h-4.5 w-4.5" />
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                data-testid="account-switcher-btn"
-                data-selected-account-id={resolvedAccountId}
-                onClick={() => setAccountOpen((o) => !o)}
-                className="hg-glass-btn flex h-11 min-w-[126px] max-w-[172px] items-center justify-between gap-2 rounded-full px-4 text-xs text-white shadow-lg"
-              >
-                <span className="truncate">
-                  {selectedAccount?.remark || '暂无可切换账号'}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
-              </button>
-
-              {accountOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setAccountOpen(false)}
-                  />
-                  <div className="absolute bottom-full left-0 z-40 mb-2 w-56 rounded-[14px] hg-popover p-1.5">
-                    <FrostLayer />
-                    {launchAccounts.length === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccountOpen(false);
-                          openModal('accounts');
-                        }}
-                        className="w-full rounded-lg px-3 py-2 text-left text-xs text-zinc-300 hover:bg-white/10"
-                      >
-                        暂无可切换账号，点击管理
-                      </button>
-                    ) : (
-                      launchAccounts.map((acc) => {
-                        const active = acc.id === selectedAccount?.id;
-                        return (
-                          <button
-                            key={acc.id}
-                            type="button"
-                            data-testid={`account-option-${acc.id}`}
-                            onClick={() => {
-                              setSelectedAccountId(game.iconName, acc.id);
-                              setAccountOpen(false);
-                            }}
-                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition ${
-                              active
-                                ? 'bg-white/12 font-semibold text-white'
-                                : 'text-zinc-300 hover:bg-white/8'
-                            }`}
-                          >
-                            <span className="truncate">{acc.remark}</span>
-                            {acc.isDefault && (
-                              <span
-                                className="ml-2 shrink-0 text-[10px]"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                默认
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+          <AccountSwitcherControl
+            iconName={game.iconName}
+            launchAccounts={launchAccounts}
+            resolvedAccountId={resolvedAccountId}
+            selectedAccount={selectedAccount}
+            accountOpen={accountOpen}
+            onToggleOpen={() => setAccountOpen((o) => !o)}
+            onClose={() => setAccountOpen(false)}
+            onOpenManager={() => openModal('accounts')}
+            onSelectAccount={setSelectedAccountId}
+          />
         )}
 
         {showPreload && (
@@ -365,7 +258,7 @@ export function LaunchCommandBar() {
           </button>
         )}
 
-        {/* Official 2-in-1 Start Pill + Embedded Menu Circle (Image 3) */}
+        {/* Official 2-in-1 Start Pill + Embedded Menu Circle */}
         <div
           className="relative flex h-[56px] min-w-[238px] items-center rounded-full p-[5px] transition-shadow"
           style={{
@@ -384,113 +277,17 @@ export function LaunchCommandBar() {
             {renderPrimaryContent()}
           </button>
 
-          {/* Embedded dark circular options button inside the Start pill */}
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setMenuOpen((o) => !o)}
-              title="更多操作"
-              className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[#1C1C14]/80 text-white transition hover:bg-[#1C1C14]/92 active:scale-95"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-
-            {menuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-30"
-                  onClick={() => setMenuOpen(false)}
-                />
-                <div className="absolute bottom-full right-0 z-40 mb-3 w-52 rounded-[14px] hg-popover p-1.5">
-                  <FrostLayer />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      openModal('gameSettings');
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10"
-                  >
-                    <Settings2 className="h-4 w-4 text-zinc-400" />
-                    <span>游戏设置与目录</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="playtime-menu"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      openModal('playtime');
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10"
-                  >
-                    <BarChart3 className="h-4 w-4 text-zinc-400" />
-                    <span>游戏时长统计</span>
-                  </button>
-
-                  {game.supportsGameManagement && game.rootPath && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        void startRepair(game.iconName);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10"
-                    >
-                      <ShieldCheck className="h-4 w-4 text-zinc-400" />
-                      <span>验证并修复完整性</span>
-                    </button>
-                  )}
-
-                  {game.rootPath && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        void rpc('settings.openDir', {
-                          kind: 'custom',
-                          path: game.rootPath,
-                        });
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10"
-                    >
-                      <FolderOpen className="h-4 w-4 text-zinc-400" />
-                      <span>打开游戏目录</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      openModal('globalSettings', 'payloads');
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 transition hover:bg-white/10"
-                  >
-                    <Database className="h-4 w-4 text-zinc-400" />
-                    <span>切服资源管理 (load/)</span>
-                  </button>
-
-                  {game.supportsGameManagement && game.rootPath && (
-                    <>
-                      <div className="my-1 h-px bg-white/10" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          void clearCache(game.iconName);
-                        }}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-amber-300 transition hover:bg-amber-500/15"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        <span>清理下载缓存</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
+          <LaunchActionMenu
+            game={game}
+            menuOpen={menuOpen}
+            onToggleOpen={() => setMenuOpen((o) => !o)}
+            onClose={() => setMenuOpen(false)}
+            onOpenGameSettings={() => openModal('gameSettings')}
+            onOpenPlaytime={() => openModal('playtime')}
+            onOpenPayloads={() => openModal('globalSettings', 'payloads')}
+            onStartRepair={(icon) => void startRepair(icon)}
+            onClearCache={(icon) => void clearCache(icon)}
+          />
         </div>
       </div>
     </div>
@@ -507,35 +304,6 @@ function OutlinedCirclePlayIcon() {
     >
       <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="2.1" />
       <polygon points="10.2,8.4 16.2,12 10.2,15.6" fill="currentColor" />
-    </svg>
-  );
-}
-
-function SpeedSparkline({ samples }: { samples: number[] }) {
-  const max = Math.max(...samples, 1024 * 1024);
-  const w = 314;
-  const h = 24;
-  const points = samples
-    .map((v, i) => {
-      const x = (i / Math.max(1, samples.length - 1)) * w;
-      const y = h - (v / max) * (h - 4) - 2;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-
-  return (
-    <svg
-      viewBox={`0 0 ${w} ${h}`}
-      className="mt-1.5 h-6 w-full overflow-visible opacity-80"
-    >
-      <polyline
-        fill="none"
-        stroke="var(--accent)"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        points={points}
-      />
     </svg>
   );
 }

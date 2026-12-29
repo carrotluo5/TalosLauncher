@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowDownToLine, CheckCircle2, FolderOpen, Sparkles } from 'lucide-react';
 import { rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
-import { ModalShell } from './ModalShell';
+import { ModalShell } from '@launcher-kit/ui';
 
 export function MigrationBannerModal() {
   const migration = useLauncherStore((s) => s.migration);

@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
+using LauncherKit.Core.Bridge;
 using TalosLauncher.Core.Models;
 using TalosLauncher.Core.Services;
 
 namespace TalosLauncher.Core.Bridge.Handlers
 {
-    public sealed class PayloadsSettingsBridgeHandler : IBridgeMethodHandler
+    public sealed class PayloadsSettingsBridgeHandler : IBridgeMethodHandler<BridgeExecutionContext>
     {
         public bool CanHandle(string method) =>
             method.StartsWith("payloads.", StringComparison.Ordinal) ||

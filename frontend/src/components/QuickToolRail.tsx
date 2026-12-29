@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarCheck2, FolderOpen, Plus, Settings2, ShieldCheck, Wrench } from 'lucide-react';
-import { FrostLayer } from './StageFrost';
+import { FrostLayer } from '@launcher-kit/ui';
 import { isWebView2, rpc } from '../bridge/client';
 import type { ToolLinkDto } from '../bridge/types';
 import { useLauncherStore } from '../store/useLauncherStore';

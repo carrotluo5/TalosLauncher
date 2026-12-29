@@ -1,11 +1,11 @@
 import { useEffect, useMemo } from 'react';
 import {
   ManageToolsModalContent,
+  ModalShell,
   type ManagedToolItem,
 } from '@launcher-kit/ui';
 import { isWebView2, rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
-import { ModalShell } from './ModalShell';
 
 export function ManageToolsModal() {
   const games = useLauncherStore((s) => s.games);

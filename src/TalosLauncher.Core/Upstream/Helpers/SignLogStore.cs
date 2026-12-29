@@ -1,31 +1,39 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 
 namespace XelLauncher.Helpers
 {
-    public static class SkylandLogStore
+    public sealed class SignLogStore
     {
-        private static readonly object SyncRoot = new object();
-        private static readonly TimeSpan Retention = TimeSpan.FromDays(3);
-        private static readonly string LogFile = Path.Combine(ConfigHelper.ConfigDir, "SkylandSign.log");
+        private readonly object _syncRoot = new();
+        private readonly TimeSpan _retention = TimeSpan.FromDays(3);
+        private readonly string _logFileName;
         private const string TimestampFormat = "yyyy-MM-dd HH:mm:ss";
 
-        public static string[] LoadRecent()
+        public SignLogStore(string logFileName)
         {
-            lock (SyncRoot)
+            if (string.IsNullOrWhiteSpace(logFileName))
+                throw new ArgumentException("Log file name is required.", nameof(logFileName));
+            _logFileName = logFileName;
+        }
+
+        private string LogFile => Path.Combine(ConfigHelper.ConfigDir, _logFileName);
+
+        public string[] LoadRecent()
+        {
+            lock (_syncRoot)
             {
                 TrimLocked();
                 return File.Exists(LogFile) ? File.ReadAllLines(LogFile) : Array.Empty<string>();
             }
         }
 
-        public static string Append(string message)
+        public string Append(string message)
         {
             var line = $"[{DateTime.Now.ToString(TimestampFormat, CultureInfo.InvariantCulture)}] {message}";
-            lock (SyncRoot)
+            lock (_syncRoot)
             {
                 Directory.CreateDirectory(ConfigHelper.ConfigDir);
                 TrimLocked();
@@ -35,20 +43,20 @@ namespace XelLauncher.Helpers
             return line;
         }
 
-        public static void Clear()
+        public void Clear()
         {
-            lock (SyncRoot)
+            lock (_syncRoot)
             {
                 if (File.Exists(LogFile))
                     File.Delete(LogFile);
             }
         }
 
-        private static void TrimLocked()
+        private void TrimLocked()
         {
             if (!File.Exists(LogFile)) return;
 
-            var cutoff = DateTime.Now - Retention;
+            var cutoff = DateTime.Now - _retention;
             var retained = File.ReadAllLines(LogFile)
                 .Where(line => TryReadTimestamp(line, out var timestamp) && timestamp >= cutoff)
                 .ToArray();

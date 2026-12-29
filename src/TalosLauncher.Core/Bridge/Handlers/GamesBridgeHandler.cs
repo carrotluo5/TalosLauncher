@@ -1,11 +1,12 @@
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
+using LauncherKit.Core.Bridge;
 using TalosLauncher.Core.Services;
 
 namespace TalosLauncher.Core.Bridge.Handlers
 {
-    public sealed class GamesBridgeHandler : IBridgeMethodHandler
+    public sealed class GamesBridgeHandler : IBridgeMethodHandler<BridgeExecutionContext>
     {
         public bool CanHandle(string method) =>
             method.StartsWith("games.", StringComparison.Ordinal);

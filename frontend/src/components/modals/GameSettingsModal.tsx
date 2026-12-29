@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { SettingsGroup, SettingsToggle } from '@launcher-kit/ui';
+import { ModalShell, SettingsGroup, SettingsToggle } from '@launcher-kit/ui';
 import { FolderOpen, ShieldCheck, Trash2, Video } from 'lucide-react';
 import { rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
-import { ModalShell } from './ModalShell';
 
 export function GameSettingsModal() {
   const games = useLauncherStore((s) => s.games);

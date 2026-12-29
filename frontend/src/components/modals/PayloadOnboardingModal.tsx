@@ -11,7 +11,7 @@ import type { ServerPayloadInfoDto } from '../../bridge/types';
 import { hasAutomaticPayloadUpdate, useLauncherStore } from '../../store/useLauncherStore';
 import { formatBytes } from '../../utils/format';
 import { isPayloadReady, payloadProgressText, summarizePayloadUpdate } from '../../utils/payloadUpdates';
-import { ModalShell } from './ModalShell';
+import { ModalShell } from '@launcher-kit/ui';
 
 function getPayloadSizeHint(p: ServerPayloadInfoDto): string {
   if (p.totalBytes > 0) return formatBytes(p.totalBytes);

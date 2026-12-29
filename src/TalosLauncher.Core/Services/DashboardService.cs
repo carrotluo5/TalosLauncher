@@ -46,7 +46,7 @@ namespace TalosLauncher.Core.Services
             var gameId = channel?.GameId ?? (GameChannelCatalog.IsFamily(canonical, GameFamily.Endfield) ? "Endfield" : "Arknights");
             var (weekly, total, summary) = ReadPlaytime(gameId);
 
-            var currentTokenKey = SkylandService.DashboardTokenKey(SkylandTokenStorage.GetTokens(cfg));
+            var currentTokenKey = SkylandService.DashboardTokenKey(SignTokenStorage.GetTokens(cfg, SignProviderSpec.Skyland));
             if (!string.Equals(_lastTokenKey, currentTokenKey, StringComparison.Ordinal))
             {
                 InvalidateAll();

@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { AccountAddBar, AccountSlotRow, type AccountSlotBadge } from '@launcher-kit/ui';
+import { AccountAddBar, AccountSlotRow, ModalShell, type AccountSlotBadge } from '@launcher-kit/ui';
 import { rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
-import { ModalShell } from './ModalShell';
 
 export function AccountManagerModal() {
   const games = useLauncherStore((s) => s.games);

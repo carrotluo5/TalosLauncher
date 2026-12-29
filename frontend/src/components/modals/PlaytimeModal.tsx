@@ -5,7 +5,7 @@ import { rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
 import { formatPlaytime, playtimeView, type PlaytimeStats } from '../../utils/playtime';
 import { createPlaytimeRefresh, type RefreshFeedback } from '../../utils/playtimeRefresh';
-import { ModalShell } from './ModalShell';
+import { ModalShell } from '@launcher-kit/ui';
 
 const labels: Record<string, string> = { '': '全部游戏', Arknights: '明日方舟', Endfield: '终末地' };
 const choiceClass = 'rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-white aria-pressed:bg-white/12 aria-pressed:text-[var(--accent)]';

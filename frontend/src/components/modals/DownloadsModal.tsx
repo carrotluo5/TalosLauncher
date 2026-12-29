@@ -9,7 +9,7 @@ import {
 } from '../../store/downloadTasks';
 import { formatBytes, formatSpeed } from '../../utils/format';
 import { summarizePayloadUpdate } from '../../utils/payloadUpdates';
-import { ModalShell } from './ModalShell';
+import { ModalShell } from '@launcher-kit/ui';
 
 const kinds = {
   update: ['安装与更新', ArrowDownToLine], preload: ['预下载', CloudDownload],

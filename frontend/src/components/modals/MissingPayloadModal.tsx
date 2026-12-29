@@ -10,7 +10,7 @@ import { rpc } from '../../bridge/client';
 import { hasAutomaticPayloadUpdate, useLauncherStore } from '../../store/useLauncherStore';
 import { formatBytes } from '../../utils/format';
 import { isPayloadReady, payloadProgressText } from '../../utils/payloadUpdates';
-import { ModalShell } from './ModalShell';
+import { ModalShell } from '@launcher-kit/ui';
 
 export function MissingPayloadModal() {
   const currentPrompt = useLauncherStore((s) => s.missingPayloadPrompt);

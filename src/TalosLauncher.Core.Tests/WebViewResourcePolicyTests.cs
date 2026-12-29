@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using LauncherKit.Core.WebView;
 using TalosLauncher.Core.Services;
 using Xunit;
 

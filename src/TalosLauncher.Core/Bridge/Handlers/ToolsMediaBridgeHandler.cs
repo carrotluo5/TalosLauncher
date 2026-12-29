@@ -1,11 +1,12 @@
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
+using LauncherKit.Core.Bridge;
 using TalosLauncher.Core.Services;
 
 namespace TalosLauncher.Core.Bridge.Handlers
 {
-    public sealed class ToolsMediaBridgeHandler : IBridgeMethodHandler
+    public sealed class ToolsMediaBridgeHandler : IBridgeMethodHandler<BridgeExecutionContext>
     {
         public bool CanHandle(string method) =>
             method.StartsWith("tools.", StringComparison.Ordinal) ||
