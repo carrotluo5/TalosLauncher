@@ -4,6 +4,22 @@ import { FolderOpen, ShieldCheck, Trash2, Video } from 'lucide-react';
 import { rpc } from '../../bridge/client';
 import { useLauncherStore } from '../../store/useLauncherStore';
 
+const CHANNEL_DISPLAY_MAP: Record<string, string> = {
+  Official: '官服',
+  Bilibili: 'B服',
+  Global: '国际服',
+  GooglePlay: 'Play',
+  Steam: 'Steam',
+};
+
+function stripChannelSuffix(name: string): string {
+  return name.replace(/\s*[（(](官服|B服|国际服|GooglePlay|Google Play|Steam)[)）]\s*$/i, '').trim();
+}
+
+function formatSharedChannel(channel: string): string {
+  return CHANNEL_DISPLAY_MAP[channel] ?? channel;
+}
+
 export function GameSettingsModal() {
   const games = useLauncherStore((s) => s.games);
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
@@ -86,7 +102,7 @@ export function GameSettingsModal() {
 
   return (
     <ModalShell
-      title={game.displayName}
+      title={stripChannelSuffix(game.displayName)}
       subtitle={game.channelLabel}
       widthClass="w-[680px]"
       onClose={closeModal}
@@ -126,7 +142,7 @@ export function GameSettingsModal() {
               value={rootPath}
               onChange={(e) => setRootPath(e.target.value)}
               placeholder="例如 D:\Hypergryph Launcher\games\Arknights Endfield"
-              className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40 font-mono-tech"
+              className="flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/40 font-mono-tech"
             />
             <button
               type="button"
@@ -139,9 +155,9 @@ export function GameSettingsModal() {
           </div>
           {status?.isSharedRoot && (
             <p className="text-[11px] text-zinc-400">
-              共用目录：{status.sharedChannels.join(' / ')}
+              与 {status.sharedChannels.map(formatSharedChannel).join(' / ')} 共用目录
               {status.detectedBaseChannel && status.detectedBaseChannel !== 'Unknown'
-                ? ` · 底层 ${status.detectedBaseChannel}`
+                ? ` · 底层 ${formatSharedChannel(status.detectedBaseChannel)}`
                 : ''}
             </p>
           )}
@@ -178,7 +194,7 @@ export function GameSettingsModal() {
                   value={customArgs}
                   onChange={(e) => setCustomArgs(e.target.value)}
                   placeholder="例如 -popupwindow -screen-width 1920"
-                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 font-mono-tech text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 font-mono-tech text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/40"
                 />
               </div>
             )}

@@ -72,15 +72,9 @@ export function AddGameModal() {
     if (list.length === 0) return null;
     return (
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2">
-          <span
-            className="h-3 w-1 rounded-full"
-            style={{ backgroundColor: 'var(--accent)' }}
-          />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-            {label}
-          </h3>
-        </div>
+        <h3 className="text-xs font-semibold text-zinc-300">
+          {label}
+        </h3>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {list.map((ch) => {
             const canDragRight = !ch.isConfigured;
@@ -117,14 +111,14 @@ export function AddGameModal() {
                 />
 
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-semibold text-white">
-                    {ch.labelZh}
+                  <div className="truncate text-[13px] font-medium text-white">
+                    {ch.labelZh.replace(/\s*[（(](官服|B服|国际服|GooglePlay|Google Play|Steam)[)）]\s*$/i, '').trim()}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
                     <span className="rounded-[6px] bg-white/10 px-1.5 py-0.5 font-mono-tech text-zinc-200">
                       {ch.channelLabel}
                     </span>
-                    <span>{ch.supportsGameManagement ? '支持下载/更新' : '本地切换启动'}</span>
+                    {!ch.supportsGameManagement && <span>本地切换启动</span>}
                   </div>
                 </div>
 
@@ -133,7 +127,7 @@ export function AddGameModal() {
                     type="button"
                     data-no-drag="true"
                     onClick={() => void removeGame(ch.iconName)}
-                    className="flex shrink-0 items-center gap-1 rounded-[8px] bg-emerald-500/20 px-2.5 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-red-500/20 hover:text-red-300"
+                    className="flex shrink-0 items-center gap-1 rounded-[8px] bg-white/[0.06] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-red-500/20 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                     title="点击从左侧移除"
                   >
                     <Check className="h-3.5 w-3.5" />
@@ -247,7 +241,7 @@ export function AddGameModal() {
                       />
 
                       {/* Tiny corner badge mirroring GameSidebar */}
-                      <span className="pointer-events-none absolute -bottom-1 right-0 rounded-full bg-[#24252c] px-1.5 py-px font-mono-tech text-[10px] font-bold leading-none text-zinc-200 shadow">
+                      <span className="pointer-events-none absolute -bottom-1 right-0 rounded-full bg-[#24252c] px-1.5 py-px font-mono-tech text-[11px] font-bold leading-none text-zinc-200 shadow">
                         {shortTag}
                       </span>
 
@@ -301,8 +295,8 @@ export function AddGameModal() {
             </div>
           )}
 
-          {renderGroup('明日方舟：终末地 (Arknights: Endfield)', endfieldChannels)}
-          {renderGroup('明日方舟 (Arknights)', arknightsChannels)}
+          {renderGroup('明日方舟：终末地', endfieldChannels)}
+          {renderGroup('明日方舟', arknightsChannels)}
         </section>
       </div>
 
@@ -333,11 +327,11 @@ export function AddGameModal() {
                 round={drag.item.round}
                 size="dock"
               />
-              <span className="absolute -bottom-1 right-0 rounded-full bg-[#1D1E24] px-1.5 py-px font-mono-tech text-[10px] font-bold text-white shadow">
+              <span className="absolute -bottom-1 right-0 rounded-full bg-[#1D1E24] px-1.5 py-px font-mono-tech text-[11px] font-bold text-white shadow">
                 {getChannelShortTag(drag.item.channel)}
               </span>
               {isRemovingFromLeft && (
-                <div className="absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-500 px-2 py-0.5 text-center text-[10px] font-semibold text-white shadow">
+                <div className="absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-500 px-2 py-0.5 text-center text-[11px] font-semibold text-white shadow">
                   松开移除
                 </div>
               )}

@@ -91,10 +91,10 @@ export function TitleBar() {
           <button
             type="button"
             onClick={() => openModal('globalSettings', 'migration')}
-            className="flex h-9 items-center gap-1.5 rounded-full bg-amber-400/24 px-3.5 text-xs font-medium text-amber-100 shadow-lg transition hover:bg-amber-400/34"
+            className="hg-glass-btn flex h-9 items-center gap-1.5 rounded-full border border-amber-400/35 px-3.5 text-xs font-medium text-amber-100 shadow-lg"
             title="检测到原版 XelLauncher 配置或切服资源，点击迁移"
           >
-            <ArrowDownToLine className="h-3.5 w-3.5" />
+            <ArrowDownToLine className="h-3.5 w-3.5 text-amber-300" />
             <span className="whitespace-nowrap">导入 Xel 数据</span>
           </button>
         )}

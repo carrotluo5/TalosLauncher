@@ -27,7 +27,7 @@ const states = {
 const tabs = ['全部', '进行中', '已暂停', '失败', '完成与取消'] as const;
 const group = (t: DownloadTask) =>
   isWorking(t) ? 1 : t.state === 'paused' ? 2 : t.state === 'failed' ? 3 : 4;
-const action = 'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/10 disabled:opacity-45';
+const action = 'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-100 transition hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-45';
 
 export function DownloadsModal() {
   const tasks = useDownloadTasks();
@@ -43,7 +43,7 @@ export function DownloadsModal() {
   return (
     <ModalShell
       title="下载任务中心"
-      subtitle="本次启动期间，按安装目录或渠道保留每类任务的最新记录。关闭面板后任务继续运行。"
+      subtitle="关闭面板后，下载任务将继续在后台运行。"
       widthClass="w-[780px]"
       onClose={close}
       footer={
@@ -71,12 +71,15 @@ export function DownloadsModal() {
       <div className="flex min-h-[320px] flex-col gap-4" data-testid="download-center">
         <div className="flex items-center justify-between gap-3">
           <div role="group" aria-label="筛选任务" className="flex gap-1 rounded-xl bg-black/20 p-1">
-            {tabs.map((label, index) => (
-              <button key={label} type="button" aria-pressed={filter === index} onClick={() => setFilter(index)}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white aria-pressed:bg-white/12 aria-pressed:text-[var(--accent)]">
-                {label} <span className="ml-1 tabular-nums">{index ? tasks.filter((t) => group(t) === index).length : tasks.length}</span>
-              </button>
-            ))}
+            {tabs.map((label, index) => {
+              const count = index ? tasks.filter((t) => group(t) === index).length : tasks.length;
+              return (
+                <button key={label} type="button" aria-pressed={filter === index} onClick={() => setFilter(index)}
+                  className="rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] aria-pressed:bg-white/12 aria-pressed:text-[var(--accent)]">
+                  {label}{count > 0 && <span className="ml-1 tabular-nums">{count}</span>}
+                </button>
+              );
+            })}
           </div>
           {speed > 0 && <span className="text-xs tabular-nums text-zinc-300" title="游戏安装与更新下载速度">{formatSpeed(speed)}</span>}
         </div>

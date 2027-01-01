@@ -98,26 +98,26 @@ export function AccountManagerModal() {
           buttonLabel="添加账号槽位"
         />
 
-        <div className="flex flex-col gap-2">
-          {!accState ? (
-            <button
-              type="button"
-              onClick={() => void loadAccounts(game.iconName).catch(showError)}
-              className="rounded-xl border border-dashed border-white/12 py-10 text-xs text-zinc-300 hover:bg-white/5"
-            >
-              尚未取得账号数据，点击重新加载
-            </button>
-          ) : accState.accounts.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/12 py-10 text-center text-xs text-zinc-400">
-              暂无账号，在上方添加槽位后点击「记录当前登录」。
-            </div>
-          ) : (
-            accState.accounts.map((acc) => {
+        {!accState ? (
+          <button
+            type="button"
+            onClick={() => void loadAccounts(game.iconName).catch(showError)}
+            className="rounded-xl border border-dashed border-white/12 py-10 text-xs text-zinc-300 hover:bg-white/5"
+          >
+            尚未取得账号数据，点击重新加载
+          </button>
+        ) : accState.accounts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/12 py-10 text-center text-xs text-zinc-400">
+            暂无账号，在上方添加槽位后点击「记录当前登录」。
+          </div>
+        ) : (
+          <div className="divide-y divide-white/8 overflow-hidden rounded-xl bg-white/[0.03]">
+            {accState.accounts.map((acc) => {
               const badges: AccountSlotBadge[] = [];
               if (acc.isDefault) badges.push({ label: '默认', tone: 'accent' });
               badges.push({
                 label: acc.hasSnapshot ? '已备份' : '未备份',
-                tone: acc.hasSnapshot ? 'success' : 'neutral',
+                tone: acc.hasSnapshot ? 'plain' : 'neutral',
               });
 
               return (
@@ -170,9 +170,9 @@ export function AccountManagerModal() {
                   }}
                 />
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </div>
     </ModalShell>
   );

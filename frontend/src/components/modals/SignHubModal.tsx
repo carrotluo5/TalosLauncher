@@ -1,4 +1,4 @@
-import { ModalShell, SettingsToggle } from '@launcher-kit/ui';
+import { ModalShell, SettingsGroup, SettingsToggle } from '@launcher-kit/ui';
 import { useEffect } from 'react';
 import { Loader2, Play } from 'lucide-react';
 import { useLauncherStore } from '../../store/useLauncherStore';
@@ -36,7 +36,7 @@ export function SignHubModal() {
     >
       <div className="flex flex-col gap-4">
         {/* Provider Tabs + Quick Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/[0.04] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
           <div className="flex items-center gap-1.5 rounded-full bg-black/25 p-1">
             {(
               [
@@ -61,7 +61,7 @@ export function SignHubModal() {
                 >
                   <span>{t.label}</span>
                   <span
-                    className={`rounded-full px-1.5 py-px font-mono-tech text-[10px] ${
+                    className={`rounded-full px-1.5 py-px font-mono-tech text-[11px] leading-none ${
                       active ? 'bg-black/20' : 'bg-white/10 text-zinc-300'
                     }`}
                   >
@@ -97,29 +97,22 @@ export function SignHubModal() {
         </div>
 
         {/* Auto-sign switches */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
-            <SettingsToggle
-              title="启动器打开时每日自动签到"
-              description="每天首次打开启动器自动签到"
-              checked={Boolean(activeState?.signEnabled)}
-              onChange={(checked) =>
-                void updateSignSettings(signTab, { signEnabled: checked })
-              }
-            />
-          </div>
-
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
-            <SettingsToggle
-              title="开机后台静默自动签到"
-              description="开机后在后台静默完成签到"
-              checked={Boolean(activeState?.startupSignEnabled)}
-              onChange={(checked) =>
-                void updateSignSettings(signTab, { startupSignEnabled: checked })
-              }
-            />
-          </div>
-        </div>
+        <SettingsGroup>
+          <SettingsToggle
+            title="每日首次启动时自动签到"
+            checked={Boolean(activeState?.signEnabled)}
+            onChange={(checked) =>
+              void updateSignSettings(signTab, { signEnabled: checked })
+            }
+          />
+          <SettingsToggle
+            title="开机后台静默自动签到"
+            checked={Boolean(activeState?.startupSignEnabled)}
+            onChange={(checked) =>
+              void updateSignSettings(signTab, { startupSignEnabled: checked })
+            }
+          />
+        </SettingsGroup>
 
         {/* 2-Column Main Area */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

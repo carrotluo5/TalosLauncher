@@ -210,7 +210,7 @@ export function createMockGameItem(ch: Omit<GameChannelDto, 'isConfigured'>): Ga
     iconUrl: ch.iconUrl,
     fallbackCoverUrl: ch.fallbackCoverUrl,
     roundIconCorners: ch.roundIconCorners,
-    playtimeText: isEndfield ? '本周 6.8 小时 · 总计 128.4 小时' : '本周 4.2 小时 · 总计 542.0 小时',
+    playtimeText: isEndfield ? '周时长：6.8 小时  总时长：128.4 小时' : '周时长：4.2 小时  总时长：542.0 小时',
     tools: getMockToolCatalogState(ch.iconName).activeTools,
   };
 }
@@ -252,7 +252,7 @@ export function buildMockDashboard(iconName: string): GameDashboardDto {
     expanded: mockState.gameDataExpanded,
     weeklyPlaytime: isEndfield ? '6.8 小时' : '4.2 小时',
     totalPlaytime: isEndfield ? '128.4 小时' : '542.0 小时',
-    playtimeSummary: isEndfield ? '本周 6.8 小时 · 总计 128.4 小时' : '本周 4.2 小时 · 总计 542.0 小时',
+    playtimeSummary: isEndfield ? '周时长：6.8 小时  总时长：128.4 小时' : '周时长：4.2 小时  总时长：542.0 小时',
     hasData: true,
     loading: false,
     playerName: active.nickname,
@@ -277,7 +277,7 @@ export function buildMockDashboard(iconName: string): GameDashboardDto {
           { iconName: 'annihilation', iconUrl: '', label: '剿灭作战', current: '1800', total: '1800', ratioPercent: 100, rawText: '1800 / 1800' },
           { iconName: 'security', iconUrl: '', label: '保全派驻', current: '2', total: '2', ratioPercent: 100, rawText: '2 / 2' },
         ],
-    statusMessage: '已从森空岛同步实时数据',
+    statusMessage: '森空岛同步于 12:30',
     emptyMessage: '',
     disclaimer: '游戏数据来源于森空岛接口，可能存在一定延迟，仅供参考。',
     needsSkylandLogin: mockState.skyland.tokenCount === 0,

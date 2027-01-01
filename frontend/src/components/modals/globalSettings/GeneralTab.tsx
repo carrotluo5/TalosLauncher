@@ -17,16 +17,15 @@ import type { AppSettingsDto, WindowStateDto } from '../../../bridge/types';
 const POST_LAUNCH_OPTIONS: ReadonlyArray<{
   value: PostLaunchAction;
   label: string;
-  description: string;
+  description?: string;
 }> = [
   {
     value: 'keep',
     label: '保持窗口',
-    description: '保留窗口并继续计时与下载',
   },
   {
     value: 'tray',
-    label: '隐藏至托盘',
+    label: '隐藏到托盘',
     description: '隐藏到托盘，退出游戏后恢复',
   },
   {
@@ -69,10 +68,10 @@ export function GeneralTab({
   );
   const closeAction: CloseWindowAction = settings.minimizeToTray ? 'tray' : 'exit';
   const dirBtnClass =
-    'flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12';
+    'flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]';
 
   return (
-    <div className="flex flex-col gap-3.5">
+    <div className="flex flex-col gap-2.5">
       <SettingsGroup title="游戏与账号运行">
         <SettingsToggle
           title="共用目录启用硬链接运行时"
@@ -140,33 +139,30 @@ export function GeneralTab({
           onChange={(v) => void updateSettings({ archiveLauncherImages: v })}
         />
         <SettingsActionRow
-          title="配置目录"
+          title="本地目录"
           description={settings.configDir}
           monospace
           actions={
-            <button
-              type="button"
-              onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
-              className={dirBtnClass}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              <span>打开目录</span>
-            </button>
-          }
-        />
-        <SettingsActionRow
-          title="切服资源目录"
-          description={settings.payloadDir}
-          monospace
-          actions={
-            <button
-              type="button"
-              onClick={() => void rpc('settings.openDir', { kind: 'payloads' }).catch(showError)}
-              className={dirBtnClass}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              <span>打开目录</span>
-            </button>
+            <>
+              <button
+                type="button"
+                title={settings.configDir}
+                onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
+                className={dirBtnClass}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>配置目录</span>
+              </button>
+              <button
+                type="button"
+                title={settings.payloadDir}
+                onClick={() => void rpc('settings.openDir', { kind: 'payloads' }).catch(showError)}
+                className={dirBtnClass}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>切服资源</span>
+              </button>
+            </>
           }
         />
       </SettingsGroup>

@@ -101,11 +101,11 @@ export function PlaytimeModal() {
               {Object.entries({ 今天: view.today, 本周: view.week, 本月: view.month, 累计: view.total }).map(([label, seconds]) => (
                 <div className="px-4" key={label}>
                   <dt className="text-xs text-zinc-400">{label}</dt>
-                  <dd className="mt-1.5 text-base font-semibold tabular-nums text-zinc-50">{formatPlaytime(seconds)}</dd>
+                  <dd className="mt-1.5 text-lg font-medium tabular-nums text-white">{formatPlaytime(seconds)}</dd>
                 </div>
               ))}
             </dl>
-            <div className="rounded-xl border border-white/10 bg-black/10 p-4">
+            <div className="rounded-xl bg-white/[0.03] p-4">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold">每日时长</h3>
@@ -146,7 +146,7 @@ function DailyChart({ days }: { days: ReturnType<typeof playtimeView>['days'] })
       <div className="relative mb-6 ml-14 h-36">
         {[0, 1, 2].map((index) => (
           <div key={index} className="pointer-events-none absolute w-full border-t border-white/10" style={{ bottom: `${index * 50}%` }}>
-            <span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-[10px] text-zinc-400">
+            <span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-[11px] text-zinc-400">
               {index * step}{index > 0 && (unit === 3600 ? ' 小时' : ' 分钟')}
             </span>
           </div>
@@ -170,7 +170,7 @@ function DailyChart({ days }: { days: ReturnType<typeof playtimeView>['days'] })
                 />
               )}
               {(days.length === 7 || i % 5 === 0 || i === days.length - 1) && (
-                <span className="absolute top-full mt-2 whitespace-nowrap text-[10px] tabular-nums text-zinc-400">
+                <span className="absolute top-full mt-2 whitespace-nowrap text-[11px] tabular-nums text-zinc-400">
                   {i === days.length - 1 ? '今天' : date.slice(5).replace('-', '/')}
                 </span>
               )}

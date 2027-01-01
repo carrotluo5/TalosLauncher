@@ -46,9 +46,9 @@ export function AppearanceTab({
           onChange={(v) => void updateSettings({ enableVideoBackground: v })}
         />
         <SettingsToggle
-          title="隐藏右侧快捷工具栏"
-          checked={settings.hideToolSidebar}
-          onChange={(v) => void updateSettings({ hideToolSidebar: v })}
+          title="显示右侧快捷工具栏"
+          checked={!settings.hideToolSidebar}
+          onChange={(v) => void updateSettings({ hideToolSidebar: !v })}
         />
       </SettingsGroup>
     </div>

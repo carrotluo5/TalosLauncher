@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ScrollText, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { SignProvider, SignProviderStateDto } from '../../../bridge/types';
 
 interface SignCredentialsPanelProps {
@@ -28,7 +28,7 @@ export function SignCredentialsPanel({
   }, [logs.length, signTab]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+    <div className="flex flex-col gap-3 rounded-xl bg-white/[0.03] p-4">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-zinc-200">
           已保存 Token ({activeState?.tokenCount ?? 0})
@@ -71,10 +71,7 @@ export function SignCredentialsPanel({
       </div>
 
       <div className="flex items-center justify-between border-t border-white/10 pt-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
-          <ScrollText className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-          <span>签到日志</span>
-        </div>
+        <span className="text-xs font-semibold text-zinc-200">签到日志</span>
         {logs.length > 0 && (
           <button
             type="button"
@@ -88,10 +85,10 @@ export function SignCredentialsPanel({
 
       <div
         ref={logBoxRef}
-        className="h-[155px] overflow-y-auto rounded-xl border border-white/10 bg-black/30 p-2.5 font-mono-tech text-[11px] leading-relaxed text-zinc-300"
+        className="h-[155px] overflow-y-auto rounded-xl bg-black/35 p-2.5 font-mono-tech text-[11px] leading-relaxed text-zinc-300"
       >
         {logs.length === 0 ? (
-          <div className="text-zinc-500">暂无签到日志。</div>
+          <div className="text-zinc-400">暂无签到日志。</div>
         ) : (
           logs.map((line, idx) => (
             <div key={idx} className="whitespace-pre-wrap break-all">

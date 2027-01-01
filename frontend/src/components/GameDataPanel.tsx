@@ -111,7 +111,7 @@ export function GameDataPanel() {
                 </button>
               </div>
             ) : dash.hasData ? (
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-3">
                 {/* Role identity bar */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -119,13 +119,7 @@ export function GameDataPanel() {
                       {dash.playerName || '未知角色'}
                     </span>
                     {levelBadge && (
-                      <span
-                        className="shrink-0 rounded-full px-1.5 py-px font-mono-tech text-[10px] font-bold"
-                        style={{
-                          backgroundColor: 'var(--accent)',
-                          color: 'var(--accent-fg)',
-                        }}
-                      >
+                      <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 font-mono-tech text-[11px] font-medium leading-none text-zinc-200">
                         {levelBadge}
                       </span>
                     )}
@@ -223,7 +217,7 @@ export function GameDataPanel() {
             <button
               type="button"
               data-testid="open-playtime"
-              className="mt-3 flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 py-2 text-xs font-medium transition hover:bg-white/10"
+              className="mt-2.5 flex items-center justify-center gap-2 rounded-lg bg-white/[0.07] py-2 text-xs font-medium transition hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               onClick={() => openModal('playtime')}
             >
               <BarChart3 className="h-4 w-4" style={{ color: 'var(--accent)' }} />
@@ -285,7 +279,7 @@ function MetricTile({ metric }: { metric: DashboardMetricDto }) {
         <span className="truncate text-[11px] text-zinc-300">{metric.label}</span>
       </div>
 
-      <div className="truncate font-mono-tech text-xs font-semibold text-white" title={valueText}>
+      <div className="truncate font-mono-tech text-xs font-medium text-white" title={valueText}>
         {valueText}
       </div>
 

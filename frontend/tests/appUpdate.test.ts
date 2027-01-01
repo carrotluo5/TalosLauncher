@@ -20,9 +20,10 @@ test('AppUpdatePanel renders mirror pills without native select or backdrop blur
       onChangeMirror: () => {},
     }),
   );
-  assert.match(autoHtml, /镜像优先 · GitHub 兜底/);
   assert.match(autoHtml, /默认优先使用内置加速镜像，失败时自动切换并以 GitHub 直连兜底/);
   assert.match(autoHtml, /aria-pressed="true"[^>]*>自动优选（推荐）<\/button>/);
+  assert.match(autoHtml, /指定镜像节点（1）/);
+  assert.doesNotMatch(autoHtml, /gh-proxy \(EdgeOne\)/);
   assert.doesNotMatch(autoHtml, /<select\b/i);
   assert.doesNotMatch(autoHtml, /backdrop-(?:blur|filter)/i);
 
@@ -33,7 +34,7 @@ test('AppUpdatePanel renders mirror pills without native select or backdrop blur
       onChangeMirror: () => {},
     }),
   );
-  assert.match(mirrorHtml, /指定镜像 · GitHub 兜底/);
+  assert.match(mirrorHtml, /收起镜像节点/);
   assert.match(mirrorHtml, /aria-pressed="true"[^>]*>gh-proxy \(EdgeOne\)<\/button>/);
   assert.match(mirrorHtml, /默认首选，支持更新检查与下载加速/);
 
@@ -44,7 +45,7 @@ test('AppUpdatePanel renders mirror pills without native select or backdrop blur
       onChangeMirror: () => {},
     }),
   );
-  assert.match(directHtml, /GitHub 直连/);
+  assert.match(directHtml, /aria-pressed="true"[^>]*>仅 GitHub 直连<\/button>/);
   assert.match(directHtml, /跳过加速镜像，直接连接 GitHub 官方源/);
 });
 

@@ -5,7 +5,6 @@ import {
   MessageSquareCode,
   QrCode,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
 import { pollQrSession } from '../../../utils/pollQrSession';
 import type { SignProvider } from '../../../bridge/types';
@@ -30,7 +29,7 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
   // QR state
   const [scanId, setScanId] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [qrStatusText, setQrStatusText] = useState('点击“生成二维码”使用森空岛 App 扫码登录');
+  const [qrStatusText, setQrStatusText] = useState('使用森空岛 App 扫码登录');
   const [qrLoading, setQrLoading] = useState(false);
 
   // SMS / Password / Manual Token states
@@ -171,19 +170,18 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-      <div className="flex items-center gap-1.5 border-b border-white/10 pb-2.5">
-        <Sparkles className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-        <span className="text-sm font-semibold text-white">添加凭据 / 登录账号</span>
+    <div className="flex flex-col gap-3 rounded-xl bg-white/[0.03] p-4">
+      <div className="border-b border-white/10 pb-2.5 text-xs font-semibold text-zinc-200">
+        添加凭据 / 登录账号
       </div>
 
       {signTab === 'skyland' ? (
         <>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex items-center gap-1 overflow-x-auto">
             {(
               [
                 { id: 'qr' as const, label: '扫码登录', icon: QrCode },
-                { id: 'sms' as const, label: '短信验证码', icon: MessageSquareCode },
+                { id: 'sms' as const, label: '短信登录', icon: MessageSquareCode },
                 { id: 'password' as const, label: '密码登录', icon: KeyRound },
                 { id: 'token' as const, label: '手动导入', icon: CheckCircle2 },
               ] as const
@@ -195,7 +193,7 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                   key={m.id}
                   type="button"
                   onClick={() => setSkylandMethod(m.id)}
-                  className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs transition ${
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs transition ${
                     active
                       ? 'bg-white/18 font-semibold text-white'
                       : 'bg-white/[0.04] text-zinc-400 hover:bg-white/10 hover:text-zinc-200'
@@ -210,7 +208,13 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
 
           {skylandMethod === 'qr' && (
             <div className="flex flex-col items-center gap-3 py-2">
-              <div className="flex h-[188px] w-[188px] items-center justify-center rounded-2xl bg-white p-2 shadow-inner">
+              <div
+                className={`flex h-[188px] w-[188px] items-center justify-center rounded-2xl ${
+                  qrDataUrl
+                    ? 'bg-white p-2 shadow-inner'
+                    : 'border border-dashed border-white/15 bg-white/[0.04]'
+                }`}
+              >
                 {qrDataUrl ? (
                   <img src={qrDataUrl} alt="森空岛登录二维码" className="h-full w-full" />
                 ) : (
@@ -237,7 +241,7 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="输入森空岛绑定手机号"
-                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <div className="flex gap-2">
                 <input
@@ -245,7 +249,7 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                   value={smsCode}
                   onChange={(e) => setSmsCode(e.target.value)}
                   placeholder="短信验证码"
-                  className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                  className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
                 />
                 <button
                   type="button"
@@ -275,14 +279,14 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="手机号"
-                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="账号密码"
-                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <button
                 type="button"
@@ -303,7 +307,7 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="粘贴森空岛 Token（支持换行或英文逗号分隔多个）"
-                className="rounded-xl border border-white/12 bg-black/25 p-3 font-mono-tech text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 p-3 font-mono-tech text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <button
                 type="button"
@@ -353,14 +357,14 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                 value={skportAccount}
                 onChange={(e) => setSkportAccount(e.target.value)}
                 placeholder="SKPORT / Gryphline 邮箱"
-                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <input
                 type="password"
                 value={skportPassword}
                 onChange={(e) => setSkportPassword(e.target.value)}
                 placeholder="账号密码"
-                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <button
                 type="button"
@@ -381,7 +385,7 @@ export function SignLoginPanel({ signTab }: { signTab: SignProvider }) {
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="粘贴 SKPORT Token（支持换行或英文逗号分隔多个）"
-                className="rounded-xl border border-white/12 bg-black/25 p-3 font-mono-tech text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/12 bg-black/25 p-3 font-mono-tech text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/30"
               />
               <button
                 type="button"

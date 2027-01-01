@@ -15,7 +15,7 @@ export function AboutTab({
 }) {
   return (
     <div className="flex flex-col gap-3.5 text-xs leading-relaxed text-zinc-300">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/[0.03] px-4 py-3.5">
         <div className="flex min-w-0 items-center gap-3">
           <TalosPlanetIcon className="h-11 w-11 shrink-0 text-white" />
           <div className="min-w-0">
@@ -24,7 +24,7 @@ export function AboutTab({
               <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-200">
                 v{settings.appVersion}
               </span>
-              <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-400">
+              <span className="rounded-md bg-white/8 px-2 py-0.5 font-mono-tech text-[11px] text-zinc-300">
                 Apache-2.0
               </span>
             </div>
@@ -42,7 +42,7 @@ export function AboutTab({
                 url: 'https://github.com/carrotluo5/TalosLauncher',
               }).catch(showError)
             }
-            className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12"
+            className="flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             <span>GitHub</span>
@@ -50,7 +50,7 @@ export function AboutTab({
           <button
             type="button"
             onClick={() => void rpc('settings.openDir', { kind: 'config' }).catch(showError)}
-            className="flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12"
+            className="flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
           >
             <FolderOpen className="h-3.5 w-3.5" />
             <span>配置目录</span>
@@ -64,7 +64,7 @@ export function AboutTab({
         onChangeMirror={(mirrorId) => void updateSettings({ updateMirror: mirrorId })}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] px-4 py-3">
         <div className="font-semibold text-white">致谢</div>
         <div className="flex flex-wrap gap-4">
           <button

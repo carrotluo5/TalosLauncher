@@ -14,6 +14,10 @@ function formatChannelBadge(channel: string, channelLabel: string): string {
   return CHANNEL_LABEL_MAP[channel] ?? CHANNEL_LABEL_MAP[channelLabel] ?? channelLabel ?? channel;
 }
 
+function stripChannelSuffix(displayName: string): string {
+  return displayName.replace(/\s*[（(](官服|B服|国际服|GooglePlay|Google Play|Steam)[)）]\s*$/i, '').trim();
+}
+
 export function GameInfoHud() {
   const games = useLauncherStore((s) => s.games);
   const selectedIconName = useLauncherStore((s) => s.selectedIconName);
@@ -66,7 +70,7 @@ export function GameInfoHud() {
       </span>
 
       <span className="min-w-0 max-w-[220px] truncate font-semibold text-white" title={game.displayName}>
-        {game.displayName}
+        {stripChannelSuffix(game.displayName)}
       </span>
 
       {localVer ? (
